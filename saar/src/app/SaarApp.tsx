@@ -379,23 +379,46 @@ export const SaarApp: React.FC = () => {
               <p>
                 <strong>Shruti ({audioShrutis.length}):</strong> {audioShrutis[0]?.transcript || '—'}
                 {audioShrutis[0] && (
-                  <button
-                    style={{ marginLeft: 8 }}
-                    onClick={() => handleCopyText('Shruti', audioShrutis[0].transcript)}
-                  >
-                    Copy
-                  </button>
+                  <>
+                    <button
+                      style={{ marginLeft: 8 }}
+                      onClick={() => handleCopyText('Shruti', audioShrutis[0].transcript)}
+                    >
+                      Copy
+                    </button>
+                    <button
+                      style={{ marginLeft: 6 }}
+                      onClick={() =>
+                        handleExportMarkdown(`Shruti_${activeAudio.title}`, `# Shruti\n\n${audioShrutis[0].transcript}`)
+                      }
+                    >
+                      Export .md
+                    </button>
+                  </>
                 )}
               </p>
               <p>
                 <strong>Smaran ({audioSmarans.length}):</strong> {audioSmarans[0]?.summary || '—'}
                 {audioSmarans[0] && (
-                  <button
-                    style={{ marginLeft: 8 }}
-                    onClick={() => handleCopyText('Smaran', audioSmarans[0].summary)}
-                  >
-                    Copy
-                  </button>
+                  <>
+                    <button
+                      style={{ marginLeft: 8 }}
+                      onClick={() => handleCopyText('Smaran', audioSmarans[0].summary)}
+                    >
+                      Copy
+                    </button>
+                    <button
+                      style={{ marginLeft: 6 }}
+                      onClick={() =>
+                        handleExportMarkdown(
+                          `Smaran_${activeAudio.title}`,
+                          `# ${audioSmarans[0].title}\n\n${audioSmarans[0].summary}\n\n${audioSmarans[0].wikiLinks.join(' ')}`
+                        )
+                      }
+                    >
+                      Export .md
+                    </button>
+                  </>
                 )}
               </p>
               <p><strong>Mannan ({audioMannans.length}):</strong> {audioMannans[0]?.title || '—'}</p>
