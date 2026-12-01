@@ -1,0 +1,329 @@
+:root {
+  --parchment: #F3EFE6;
+  --parchment-card: #FAF7F0;
+  --parchment-border: #DDD5C7;
+  --charcoal: #1C1E21;
+  --charcoal-muted: #5A5D63;
+  --sage: #4A6B5D;
+  --sage-dark: #3A564A;
+  --sage-soft: #E6EFEA;
+  --gold: #D49B35;
+  --gold-soft: #F9F2E2;
+  --danger: #A63A3A;
+  --danger-soft: #FDECEA;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--parchment);
+  color: var(--charcoal);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.saar-shell {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: max(28px, env(safe-area-inset-top)) 16px 48px;
+}
+
+.saar-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--parchment-border);
+}
+
+.saar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.saar-bindu {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid var(--gold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--parchment-card);
+  flex-shrink: 0;
+}
+
+.saar-bindu-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sage);
+}
+
+.saar-title {
+  margin: 0;
+  font-family: 'EB Garamond', Garamond, Georgia, serif;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--charcoal);
+}
+
+.saar-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--charcoal-muted);
+}
+
+.saar-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  color: #8A6114;
+  border: 1px solid #E8D2A6;
+  white-space: nowrap;
+}
+
+.saar-tabs {
+  display: flex;
+  gap: 6px;
+  background: #EAE4D7;
+  padding: 4px;
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+
+.saar-tab {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--charcoal-muted);
+  padding: 9px 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.saar-tab.active {
+  background: var(--parchment-card);
+  color: var(--sage);
+  box-shadow: 0 1px 3px rgba(28, 30, 33, 0.08);
+}
+
+.saar-card {
+  background: var(--parchment-card);
+  border: 1px solid var(--parchment-border);
+  border-radius: 14px;
+  padding: 16px;
+  margin-bottom: 14px;
+}
+
+.saar-section-title {
+  margin: 0 0 10px;
+  font-family: 'EB Garamond', Garamond, Georgia, serif;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--charcoal);
+}
+
+.saar-status {
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  margin-bottom: 14px;
+  background: var(--sage-soft);
+  border: 1px solid #C6DBD1;
+  color: var(--sage-dark);
+}
+
+.saar-status.error {
+  background: var(--danger-soft);
+  border-color: #E7B6B3;
+  color: var(--danger);
+}
+
+.saar-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.saar-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--charcoal-muted);
+}
+
+.saar-select,
+.saar-input {
+  background: #FFFFFF;
+  color: var(--charcoal);
+  border: 1px solid var(--parchment-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  outline: none;
+}
+
+.saar-select:focus,
+.saar-input:focus {
+  border-color: var(--sage);
+}
+
+.saar-btn {
+  border: 1px solid var(--parchment-border);
+  background: #FFFFFF;
+  color: var(--charcoal);
+  padding: 8px 13px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.saar-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.saar-btn-primary {
+  background: var(--sage);
+  border-color: var(--sage);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.saar-btn-primary:hover:not(:disabled) {
+  background: var(--sage-dark);
+}
+
+.saar-btn-danger {
+  color: var(--danger);
+  border-color: #E7B6B3;
+  background: #FFF9F9;
+}
+
+.saar-btn-sm {
+  padding: 5px 9px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.saar-upload-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--gold-soft);
+  color: #7D5710;
+  border: 1px solid #E3C992;
+  cursor: pointer;
+}
+
+.saar-upload-label input {
+  display: none;
+}
+
+.saar-workspace {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+@media (min-width: 720px) {
+  .saar-workspace {
+    grid-template-columns: 280px 1fr;
+    align-items: start;
+  }
+}
+
+.saar-audio-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--parchment-border);
+  background: #FFFFFF;
+  margin-bottom: 8px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.saar-audio-item.selected {
+  border-color: var(--sage);
+  background: var(--sage-soft);
+}
+
+.saar-artifact {
+  border-top: 1px solid var(--parchment-border);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+
+.saar-artifact-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.saar-artifact-label {
+  font-family: 'EB Garamond', Garamond, Georgia, serif;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--sage-dark);
+}
+
+.saar-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--charcoal);
+}
+
+.saar-mixer-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+@media (min-width: 640px) {
+  .saar-mixer-grid {
+    grid-template-columns: 1fr 1fr 1fr;
+  }
+}
+
+.saar-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 0;
+  font-size: 13px;
+}
