@@ -1,10 +1,12 @@
 import { Capacitor } from '@capacitor/core';
 import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { saveAudioFileToDisk } from '../common/localStore';
-import { AudioRecordItem, PdfSourceItem, PostureMode } from '../types/saar';
+import { AudioRecordItem, AudioSourceKind, PdfSourceItem, PostureMode } from '../types/saar';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+  'pdfjs-dist/build/pdf.worker.min.mjs',
+  import.meta.url
+).toString();
 
 export function inferAudioMimeType(fileName: string, fallbackMime?: string): string {
   if (fallbackMime && fallbackMime.startsWith('audio/')) {
@@ -36,7 +38,7 @@ function fileToBase64(file: File): Promise<string> {
 
 export async function ingestUploadedAudioFile(
   file: File,
-  opts: { posture: PostureMode; sourceKind: 'upload' | 'kshana_mock' }
+  opts: { posture: PostureMode; sourceKind: AudioSourceKind }
 ): Promise<AudioRecordItem> {
   const id = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const mimeType = inferAudioMimeType(file.name, file.type);
@@ -97,7 +99,6 @@ export async function ingestPdfOrTextFile(file: File): Promise<PdfSourceItem> {
   return {
     id: `pdf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     fileName: file.name,
-    extractedText: extractedText.slice(0, 40000),
-    createdAtIso: new Date().toISOString()
+    extractedText: extractedText.slice(0, 40000)
   };
 }
