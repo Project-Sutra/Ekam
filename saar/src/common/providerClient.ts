@@ -22,25 +22,92 @@ export interface ProviderCompletionResponse {
 
 /**
  * Common BYOK / local model wrapper shared across Smaran and Mannan.
- * Supports Google, Sarvam, Claude, Qwen, AI2, Inkling, Meta, Mistral, DeepSeek, and local_llama.
+ * Wired for Google Gemini REST API and Sarvam AI Chat API, plus generic OpenAI-compatible endpoints.
  */
 export class CommonProviderClient {
   async complete(req: ProviderCompletionRequest): Promise<ProviderCompletionResponse> {
-    if (!req.config.apiKey || req.config.family === 'local_llama') {
+    const key = req.config.apiKey?.trim();
+    if (!key || req.config.family === 'local_llama') {
       return {
         family: req.config.family,
         modelId: req.config.modelId,
         modeUsed: 'local_or_tier1',
-        text: `[${req.config.family}:${req.config.modelId}] ${req.userPrompt}`
+        text: `[Tier-1 / No API Key for ${req.config.family}] ${req.userPrompt}`
       };
     }
 
+    // 1. Google Gemini REST API
+    if (req.config.family === 'google') {
+      const model = req.config.modelId && req.config.modelId !== 'default'
+        ? req.config.modelId
+        : 'gemini-2.5-flash';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: req.systemPrompt }] },
+          contents: [{ parts: [{ text: req.userPrompt }] }]
+        })
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`Gemini error ${res.status}: ${errText.slice(0, 160)}`);
+      }
+      const data = await res.json();
+      const text =
+        data?.candidates?.[0]?.content?.parts
+          ?.map((p: { text?: string }) => p.text || '')
+          .join('')
+          .trim() || '';
+      return {
+        family: 'google',
+        modelId: model,
+        modeUsed: 'byok_http',
+        text: text || '(No text returned by Gemini)'
+      };
+    }
+
+    // 2. Sarvam AI Chat Completions API
+    if (req.config.family === 'sarvam') {
+      const model = req.config.modelId && req.config.modelId !== 'default'
+        ? req.config.modelId
+        : 'sarvam-m';
+      const res = await fetch('https://api.sarvam.ai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-subscription-key': key
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: req.systemPrompt },
+            { role: 'user', content: req.userPrompt }
+          ]
+        })
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`Sarvam error ${res.status}: ${errText.slice(0, 160)}`);
+      }
+      const data = await res.json();
+      const content = data?.choices?.[0]?.message?.content ?? '';
+      return {
+        family: 'sarvam',
+        modelId: model,
+        modeUsed: 'byok_http',
+        text: String(content).trim() || '(No text returned by Sarvam)'
+      };
+    }
+
+    // 3. Generic OpenAI-compatible endpoint
     if (req.config.baseUrl) {
       const res = await fetch(`${req.config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${req.config.apiKey}`
+          Authorization: `Bearer ${key}`
         },
         body: JSON.stringify({
           model: req.config.modelId,
@@ -67,7 +134,7 @@ export class CommonProviderClient {
       family: req.config.family,
       modelId: req.config.modelId,
       modeUsed: 'local_or_tier1',
-      text: `[BYOK ready for ${req.config.family}/${req.config.modelId}] ${req.userPrompt}`
+      text: `[BYOK endpoint not yet configured for ${req.config.family}] ${req.userPrompt}`
     };
   }
 }

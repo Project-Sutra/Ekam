@@ -6,7 +6,13 @@ import { AudioRecordItem, SaarVaultState } from '../types/saar';
 
 const VAULT_KEY = 'sutra_saar_vault_v2';
 const LEGACY_VAULT_KEY = 'sutra_saar_vault_v1';
+const KEYS_STORAGE_KEY = 'sutra_saar_byok_keys_v1';
 const AUDIO_DIR = 'saar_audio';
+
+export interface ByokKeys {
+  googleApiKey: string;
+  sarvamApiKey: string;
+}
 
 export const EMPTY_VAULT_STATE: SaarVaultState = {
   audios: [],
@@ -24,6 +30,27 @@ function sanitizeForPreferences(state: SaarVaultState): SaarVaultState {
       dataUrlOrBlobUrl: a.sourceKind === 'sim' ? a.dataUrlOrBlobUrl : undefined
     }))
   };
+}
+
+export async function loadByokKeys(): Promise<ByokKeys> {
+  try {
+    const { value } = await Preferences.get({ key: KEYS_STORAGE_KEY });
+    if (!value) return { googleApiKey: '', sarvamApiKey: '' };
+    const parsed = JSON.parse(value) as Partial<ByokKeys>;
+    return {
+      googleApiKey: parsed.googleApiKey ?? '',
+      sarvamApiKey: parsed.sarvamApiKey ?? ''
+    };
+  } catch {
+    return { googleApiKey: '', sarvamApiKey: '' };
+  }
+}
+
+export async function saveByokKeys(keys: ByokKeys): Promise<void> {
+  await Preferences.set({
+    key: KEYS_STORAGE_KEY,
+    value: JSON.stringify(keys)
+  });
 }
 
 export async function loadVaultState(): Promise<SaarVaultState> {
@@ -71,6 +98,54 @@ export async function saveAudioFileToDisk(
   return path;
 }
 
+export async function readAudioAsBase64(
+  audio: AudioRecordItem
+): Promise<{ base64: string; mimeType: string } | null> {
+  if (audio.storagePath && Capacitor.isNativePlatform()) {
+    try {
+      const res = await Filesystem.readFile({
+        path: audio.storagePath,
+        directory: Directory.Data
+      });
+      return {
+        base64: String(res.data),
+        mimeType: audio.mimeType || 'audio/wav'
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  if (audio.dataUrlOrBlobUrl) {
+    if (audio.dataUrlOrBlobUrl.startsWith('data:')) {
+      const commaIdx = audio.dataUrlOrBlobUrl.indexOf(',');
+      return {
+        base64: commaIdx >= 0 ? audio.dataUrlOrBlobUrl.slice(commaIdx + 1) : audio.dataUrlOrBlobUrl,
+        mimeType: audio.mimeType || 'audio/wav'
+      };
+    }
+    try {
+      const resp = await fetch(audio.dataUrlOrBlobUrl);
+      const blob = await resp.blob();
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const s = String(reader.result ?? '');
+          const idx = s.indexOf(',');
+          resolve(idx >= 0 ? s.slice(idx + 1) : s);
+        };
+        reader.onerror = () => reject(new Error('Failed to read blob'));
+        reader.readAsDataURL(blob);
+      });
+      return { base64, mimeType: blob.type || audio.mimeType || 'audio/wav' };
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
 export async function resolveAudioPlaybackUrl(audio: AudioRecordItem): Promise<string | null> {
   if (audio.dataUrlOrBlobUrl) {
     return audio.dataUrlOrBlobUrl;
@@ -110,40 +185,65 @@ export async function clearVaultState(): Promise<void> {
 }
 
 /**
- * Exports Markdown via Android/iOS native Share sheet (writes to Directory.Cache,
- * which needs zero storage permissions and works on Android 11–16).
- * Falls back to standard file download in desktop/mobile browsers.
+ * Exports as .txt (opens cleanly in all Android viewers without blank screen)
+ * and passes both text + file URI to Android's Share sheet.
  */
-export async function exportMarkdownFile(fileName: string, content: string): Promise<string> {
-  const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+export async function exportTextFile(baseTitle: string, content: string): Promise<string> {
+  const safeBase = baseTitle.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 60) || 'saar_note';
+  const fileName = safeBase.endsWith('.txt') ? safeBase : `${safeBase}.txt`;
+  const cleanContent = content.trim() || '(Empty note)';
 
   if (Capacitor.isNativePlatform()) {
     await Filesystem.writeFile({
-      path: safeName,
-      data: content,
+      path: fileName,
+      data: cleanContent,
       directory: Directory.Cache,
       encoding: Encoding.UTF8
     });
     const { uri } = await Filesystem.getUri({
-      path: safeName,
+      path: fileName,
       directory: Directory.Cache
     });
     await Share.share({
-      title: safeName,
+      title: fileName,
+      text: cleanContent,
       files: [uri],
-      dialogTitle: 'Save or Share Saar Output'
+      dialogTitle: 'Share or Save Saar Output'
     });
-    return `Opened share/save sheet for ${safeName}`;
+    return `Shared ${fileName}`;
   }
 
-  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+  const blob = new Blob([cleanContent], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = safeName;
+  a.download = fileName;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return `Downloaded ${safeName}`;
+  return `Downloaded ${fileName}`;
+}
+
+/**
+ * Saves a local copy directly inside app storage (works offline, zero permissions).
+ */
+export async function saveTextToLocalDevice(baseTitle: string, content: string): Promise<string> {
+  const safeBase = baseTitle.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 60) || 'saar_note';
+  const fileName = safeBase.endsWith('.txt') ? safeBase : `${safeBase}.txt`;
+  const cleanContent = content.trim() || '(Empty note)';
+
+  if (Capacitor.isNativePlatform()) {
+    const path = `Saar_Exports/${fileName}`;
+    await Filesystem.writeFile({
+      path,
+      data: cleanContent,
+      directory: Directory.Data,
+      encoding: Encoding.UTF8,
+      recursive: true
+    });
+    return `Saved locally to app vault: ${path}`;
+  }
+
+  return exportTextFile(baseTitle, cleanContent);
 }
