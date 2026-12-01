@@ -2,6 +2,23 @@ import { Capacitor } from '@capacitor/core';
 import { saveAudioFileToDisk } from '../common/localStore';
 import { AudioRecordItem, AudioSourceKind, PdfSourceItem, PostureMode } from '../types/saar';
 
+export function inferAudioMimeType(fileName: string, rawType?: string): string {
+  if (rawType && rawType.startsWith('audio/')) return rawType;
+  const ext = (fileName.split('.').pop() || '').toLowerCase();
+  const map: Record<string, string> = {
+    wav: 'audio/wav',
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    mp4: 'audio/mp4',
+    aac: 'audio/aac',
+    ogg: 'audio/ogg',
+    opus: 'audio/opus',
+    webm: 'audio/webm',
+    flac: 'audio/flac'
+  };
+  return map[ext] || 'audio/wav';
+}
+
 function fileToBase64Payload(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -40,7 +57,7 @@ export async function ingestUploadedAudioFile(
     sourceKind: options.sourceKind ?? 'upload',
     posture: options.posture,
     createdAtIso: new Date().toISOString(),
-    mimeType: file.type || 'audio/mpeg',
+    mimeType: inferAudioMimeType(file.name, file.type),
     sizeBytes: file.size,
     storagePath,
     dataUrlOrBlobUrl: playbackUrl,
