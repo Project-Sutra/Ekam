@@ -1,0 +1,810 @@
+@import url('https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,500;0,600;1,400&family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap');
+
+:root {
+  --chassis-bg: #F4F1E8;
+  --deck-bg: #EBE6DC;
+  --deck-border: #D5CEC0;
+  --paper-bg: #FAF8F3;
+  --paper-border: #E5DFD2;
+  --aperture-bg: #1A1917;
+  --aperture-ink: #EDE8DC;
+  --ink: #1E1D1B;
+  --ink-muted: #6B655B;
+  --terracotta: #C2593F;
+  --terracotta-deep: #A4462F;
+  --saffron: #D99B26;
+  --metal-top: #F7F4EE;
+  --metal-bottom: #E2DCD0;
+  --font-serif: 'EB Garamond', Garamond, Georgia, serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'Space Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--chassis-bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.saar-shell {
+  min-height: 100vh;
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: env(safe-area-inset-top, 10px) 14px 28px;
+}
+
+/* Header */
+.saar-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 2px 14px;
+  border-bottom: 1px solid var(--deck-border);
+  margin-bottom: 14px;
+}
+
+.saar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.saar-bindu {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1.5px solid var(--terracotta);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--paper-bg);
+}
+
+.saar-bindu-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--terracotta);
+}
+
+.saar-title {
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  margin: 0;
+}
+
+.saar-subtitle {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin: 3px 0 0;
+}
+
+/* Top Navigation — Flush Metallic Segmented Strip */
+.saar-nav {
+  display: inline-flex;
+  background: var(--deck-bg);
+  border: 1px solid var(--deck-border);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.saar-nav-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 7px 11px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.saar-nav-btn.active {
+  background: var(--paper-bg);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(30, 29, 27, 0.12);
+}
+
+/* Auto-Detected Form Factor Layout:
+   Mobile (<768px): Single column Pocket Instrument
+   Fold/Tablet (>=768px): 2-pane Atelier Console */
+.saar-atelier {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (min-width: 768px) {
+  .saar-shell {
+    padding: 16px 24px 36px;
+  }
+  .saar-atelier {
+    grid-template-columns: 350px 1fr;
+    gap: 22px;
+  }
+}
+
+@media (min-width: 1100px) {
+  .saar-atelier {
+    grid-template-columns: 380px 1fr;
+    gap: 28px;
+  }
+}
+
+/* Instrument Deck (Braun T3 / SK4 tactile chassis) */
+.saar-deck {
+  background: var(--deck-bg);
+  border: 1px solid var(--deck-border);
+  border-radius: 12px;
+  padding: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 2px 6px rgba(30, 29, 27, 0.05);
+}
+
+/* Recessed Dark Streaming Aperture */
+.saar-aperture {
+  background: var(--aperture-bg);
+  color: var(--aperture-ink);
+  border-radius: 7px;
+  padding: 10px 12px;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.55);
+  margin-bottom: 14px;
+  font-family: var(--font-mono);
+}
+
+.saar-aperture-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #A8A196;
+  padding-bottom: 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  margin-bottom: 8px;
+}
+
+.saar-leds {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.saar-led-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+}
+
+.saar-led-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3B3935;
+}
+
+.saar-led-dot.on {
+  background: var(--saffron);
+  box-shadow: 0 0 6px rgba(217, 155, 38, 0.8);
+}
+
+.saar-led-dot.rec {
+  background: #E8563A;
+  box-shadow: 0 0 7px rgba(232, 86, 58, 0.9);
+}
+
+.saar-aperture-stream {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--aperture-ink);
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.saar-aperture-stream.error {
+  color: #F28B76;
+}
+
+.saar-vu {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.saar-vu span {
+  width: 3px;
+  background: var(--saffron);
+  border-radius: 1px;
+  animation: saarVu 0.85s ease-in-out infinite alternate;
+}
+
+.saar-vu span:nth-child(2) { animation-delay: 0.15s; }
+.saar-vu span:nth-child(3) { animation-delay: 0.3s; }
+.saar-vu span:nth-child(4) { animation-delay: 0.45s; }
+
+@keyframes saarVu {
+  from { height: 3px; opacity: 0.5; }
+  to { height: 15px; opacity: 1; }
+}
+
+/* Main Dial + Action Deck Row */
+.saar-instrument-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 14px;
+  align-items: center;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--deck-border);
+  margin-bottom: 12px;
+}
+
+/* 3-Detent Machined Rotary Knob (Shruti / Smaran / Mannan) */
+.saar-dial-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.saar-dial-labels {
+  display: flex;
+  justify-content: space-between;
+  width: 112px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+
+.saar-dial-label {
+  cursor: pointer;
+  padding: 2px 3px;
+  border-radius: 3px;
+}
+
+.saar-dial-label.active {
+  color: var(--terracotta);
+}
+
+.saar-knob {
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  border: 1.5px solid #BEB6A6;
+  background: radial-gradient(circle at 32% 28%, #FAF8F4 0%, #DFD9CC 68%, #CFC8B8 100%);
+  box-shadow: 0 3px 8px rgba(30, 29, 27, 0.16), inset 0 1px 1px rgba(255, 255, 255, 0.85);
+  position: relative;
+  cursor: pointer;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.saar-knob::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 3.5px;
+  height: 15px;
+  border-radius: 2px;
+  background: var(--terracotta);
+}
+
+.saar-knob-caption {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+/* Tactile Action Cluster */
+.saar-actions-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.saar-capture-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* Metallic Buttons & Terracotta Primary */
+.saar-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid #C8C0B0;
+  background: linear-gradient(180deg, var(--metal-top) 0%, var(--metal-bottom) 100%);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(30, 29, 27, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  transition: transform 0.08s ease, filter 0.12s ease;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.saar-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.saar-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.saar-btn-terracotta {
+  background: linear-gradient(180deg, #CF6449 0%, var(--terracotta) 100%);
+  border-color: var(--terracotta-deep);
+  color: #FAF8F3;
+  box-shadow: 0 2px 4px rgba(194, 89, 63, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.saar-btn-sm {
+  height: 30px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  border-radius: 6px;
+}
+
+.saar-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ink-muted);
+}
+
+.saar-btn-ghost:hover {
+  background: rgba(30, 29, 27, 0.05);
+  color: var(--ink);
+}
+
+.saar-btn-danger {
+  color: #A43524;
+  border-color: #DFB5AE;
+  background: #FBF1EF;
+}
+
+.saar-file-input {
+  display: none;
+}
+
+/* Flush 3-Way Metallic Rocker Switch (No clumsy dropdown boxes) */
+.saar-rocker-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.saar-rocker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: #DFD9CC;
+  border: 1px solid #C8C0B0;
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.saar-rocker-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  height: 30px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.saar-rocker-btn.active {
+  background: var(--paper-bg);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(30, 29, 27, 0.14);
+}
+
+/* Quiet Inline Meta Strip (Language + Capture Posture — zero heavy boxes) */
+.saar-meta-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.saar-inline-select {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-bottom: 1px dashed #BDB5A5;
+}
+
+/* Braun Perforated Speaker Micro-Dots */
+.saar-grille {
+  display: grid;
+  grid-template-columns: repeat(8, 3px);
+  gap: 3px;
+  opacity: 0.35;
+}
+
+.saar-grille i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--ink);
+  display: block;
+}
+
+/* Tape Archive (Recordings List) */
+.saar-tapes {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--deck-border);
+}
+
+.saar-deck-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin: 0 0 8px;
+}
+
+.saar-tape-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+@media (min-width: 768px) {
+  .saar-tape-list {
+    max-height: 360px;
+  }
+}
+
+.saar-tape-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: rgba(250, 248, 243, 0.55);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.saar-tape-item.selected {
+  background: var(--paper-bg);
+  border-color: var(--terracotta);
+  box-shadow: 0 1px 3px rgba(194, 89, 63, 0.12);
+}
+
+.saar-tape-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saar-tape-meta {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  margin-top: 2px;
+}
+
+/* Paper Sheet (Borderless Editorial Reading Surface) */
+.saar-paper {
+  background: var(--paper-bg);
+  border: 1px solid var(--paper-border);
+  border-radius: 12px;
+  padding: 18px 18px 24px;
+  box-shadow: 0 2px 8px rgba(30, 29, 27, 0.04);
+}
+
+@media (min-width: 768px) {
+  .saar-paper {
+    padding: 24px 28px 32px;
+  }
+}
+
+.saar-paper-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--paper-border);
+  margin-bottom: 18px;
+}
+
+.saar-paper-title {
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 600;
+  margin: 0;
+  line-height: 1.2;
+}
+
+/* Artifact Sections on Paper (Hairline separated, no nested heavy boxes) */
+.saar-section {
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--paper-border);
+}
+
+.saar-section:last-child {
+  border-bottom: none;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+.saar-section-label {
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.saar-section-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-muted);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.saar-run-block {
+  padding: 12px 0;
+  border-top: 1px dashed var(--paper-border);
+}
+
+.saar-run-block:first-of-type {
+  border-top: none;
+  padding-top: 2px;
+}
+
+.saar-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.saar-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--deck-bg);
+  color: var(--ink);
+  border: 1px solid var(--deck-border);
+}
+
+.saar-run-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  position: relative;
+}
+
+/* Clean Editorial Prose (replaces raw <pre> code blocks) */
+.saar-prose {
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+}
+
+.saar-prose.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.saar-expand-link {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 4px 0 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--terracotta);
+  cursor: pointer;
+}
+
+/* Dropdown Menu for Export / More */
+.saar-menu-wrap {
+  position: relative;
+}
+
+.saar-menu {
+  position: absolute;
+  right: 0;
+  top: 34px;
+  min-width: 185px;
+  background: var(--paper-bg);
+  border: 1px solid var(--deck-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(30, 29, 27, 0.16);
+  padding: 4px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.saar-menu-item {
+  appearance: none;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 5px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.saar-menu-item:hover {
+  background: var(--deck-bg);
+}
+
+.saar-menu-item small {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ink-muted);
+}
+
+.saar-menu-item.danger {
+  color: #A43524;
+}
+
+/* Mixer Layout */
+.saar-mixer-sources {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+@media (min-width: 900px) {
+  .saar-mixer-sources {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.saar-source-col {
+  background: var(--paper-bg);
+  border: 1px solid var(--paper-border);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.saar-check-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--paper-border);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.saar-check-row:last-child {
+  border-bottom: none;
+}
+
+/* Settings Inputs */
+.saar-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 14px;
+}
+
+.saar-field span {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.saar-input {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid var(--deck-border);
+  background: #FFFFFF;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+}
