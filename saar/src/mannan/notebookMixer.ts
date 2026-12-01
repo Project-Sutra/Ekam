@@ -235,7 +235,7 @@ export async function runLiveNotebookMix(
     bodyMarkdown,
     sourceAudioIds,
     sourceSmaranIds,
-    sourcePdfIds
+    sourcePdfIds,
     updatedAtIso: new Date().toISOString()
   };
 }
