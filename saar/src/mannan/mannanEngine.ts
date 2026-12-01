@@ -15,16 +15,16 @@ export async function runMannanSynthesis(
   opts: MannanRunOptions,
   providerClient = new CommonProviderClient()
 ): Promise<MannanSynthesis> {
-  const joinedSummaries = smarans.map((s, idx) => `${idx + 1}. [${s.posture}] ${s.summary}`).join('\n');
+  const joinedSummaries = smarans.map((s, idx) => `${idx + 1}. [${s.posture}] ${s.summary}`).join('\n\n');
   let bodyMarkdown = `### Mannan (${opts.intent})\n\n${joinedSummaries || 'No Smaran notes selected yet.'}`;
 
-  if (opts.tier === 2) {
+  if (opts.tier === 2 && opts.providerConfig.apiKey?.trim() && joinedSummaries.trim()) {
     const out = await providerClient.complete({
       config: opts.providerConfig,
-      systemPrompt: `Perform a ${opts.intent} synthesis across the provided reflections calmly and concisely.`,
+      systemPrompt: `You are Saar (Mannan engine). Perform a calm, clear ${opts.intent} synthesis across the provided notes. Highlight recurring themes, open questions, and next steps.`,
       userPrompt: joinedSummaries
     });
-    bodyMarkdown = `### Mannan (${opts.intent} · ${opts.tier === 2 ? opts.providerConfig.family : 'tier1'})\n\n${out.text}`;
+    bodyMarkdown = `### Mannan (${opts.intent} · ${opts.providerConfig.family})\n\n${out.text}`;
   }
 
   return {
