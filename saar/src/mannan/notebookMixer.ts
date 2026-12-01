@@ -118,7 +118,6 @@ export async function runLiveNotebookMix(
     title: 'Multi-Source Mannan Mix',
     summary: `${existingContext}${sourcePacket}`,
     keyPoints: [],
-    actionItems: [],
     createdAtIso: new Date().toISOString()
   };
 
@@ -127,7 +126,7 @@ export async function runLiveNotebookMix(
     {
       tier: input.tier,
       intent: 'digest',
-      providerConfig: input.providerConfig
+      providerConfig: input.providerConfig ?? { family: 'local_llama', modelId: 'default' }
     },
     providerClient
   );
