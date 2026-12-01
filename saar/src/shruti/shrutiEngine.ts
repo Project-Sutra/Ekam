@@ -1,6 +1,7 @@
 import { readAudioAsBase64 } from '../common/localStore';
 import { inferAudioMimeType } from '../ingest/mediaIngestor';
 import { AudioRecordItem, LadderTier, ModelFamily, ShrutiArtifact } from '../types/saar';
+import { splitBase64AudioForSarvam } from './audioChunker';
 
 export interface ShrutiRunOptions {
   tier: LadderTier;
@@ -9,16 +10,7 @@ export interface ShrutiRunOptions {
   languageHint?: string;
   customTranscript?: string;
   engineLabel?: string;
-}
-
-function base64ToBlob(base64: string, mimeType: string): Blob {
-  const binary = atob(base64);
-  const len = binary.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: mimeType });
+  onProgress?: (message: string) => void;
 }
 
 async function transcribeWithGemini(
@@ -69,16 +61,14 @@ async function transcribeWithGemini(
   return text || '(Gemini returned an empty transcript)';
 }
 
-async function transcribeWithSarvam(
-  base64: string,
-  mimeType: string,
+async function transcribeSingleSarvamChunk(
+  blob: Blob,
   fileName: string,
   apiKey: string,
   languageHint: string
 ): Promise<string> {
-  const blob = base64ToBlob(base64, mimeType);
   const form = new FormData();
-  form.append('file', blob, fileName || 'audio.wav');
+  form.append('file', blob, fileName);
   form.append('model', 'saaras:v4');
   form.append('mode', languageHint === 'auto' ? 'codemix' : 'transcribe');
   form.append('language_code', languageHint === 'auto' ? 'unknown' : languageHint);
@@ -93,16 +83,40 @@ async function transcribeWithSarvam(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    if (res.status === 400 && errText.toLowerCase().includes('30')) {
-      throw new Error(
-        'Sarvam REST API is limited to 30 seconds per clip. Switch Provider to Google Gemini for 1+ min files (or use a <=30s clip on Sarvam).'
-      );
-    }
     throw new Error(`Sarvam STT error ${res.status}: ${errText.slice(0, 220)}`);
   }
 
   const data = await res.json();
-  return String(data?.transcript || '').trim() || '(Sarvam returned an empty transcript)';
+  return String(data?.transcript || '').trim();
+}
+
+async function transcribeWithSarvam(
+  base64: string,
+  mimeType: string,
+  fileName: string,
+  apiKey: string,
+  languageHint: string,
+  onProgress?: (msg: string) => void
+): Promise<{ transcript: string; chunkCount: number }> {
+  onProgress?.('1/3 Shruti: Preparing audio for Sarvam...');
+  const { chunks } = await splitBase64AudioForSarvam(base64, mimeType, 28);
+  const parts: string[] = [];
+
+  for (let i = 0; i < chunks.length; i++) {
+    if (chunks.length > 1) {
+      onProgress?.(`1/3 Shruti: Transcribing chunk ${i + 1} of ${chunks.length} via Sarvam...`);
+    } else {
+      onProgress?.('1/3 Shruti: Transcribing via Sarvam...');
+    }
+    const chunkName = chunks.length > 1 ? `chunk_${i + 1}.wav` : fileName || 'audio.wav';
+    const text = await transcribeSingleSarvamChunk(chunks[i], chunkName, apiKey, languageHint);
+    if (text) parts.push(text);
+  }
+
+  return {
+    transcript: parts.join(' ').trim() || '(Sarvam returned an empty transcript)',
+    chunkCount: chunks.length
+  };
 }
 
 export async function runShruti(
@@ -120,24 +134,26 @@ export async function runShruti(
     const safeMime = inferAudioMimeType(audio.title, audioData.mimeType);
 
     if (opts.family === 'sarvam') {
-      const transcript = await transcribeWithSarvam(
+      const { transcript, chunkCount } = await transcribeWithSarvam(
         audioData.base64,
         safeMime,
         audio.title,
         opts.apiKey.trim(),
-        lang
+        lang,
+        opts.onProgress
       );
       return {
         id: `shr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         audioId: audio.id,
         tier: 2,
-        engineUsed: 'sarvam-saaras-v4',
+        engineUsed: chunkCount > 1 ? `sarvam-saaras-v4 (${chunkCount} chunks)` : 'sarvam-saaras-v4',
         languageHint: lang,
         transcript,
         createdAtIso: new Date().toISOString()
       };
     }
 
+    opts.onProgress?.(`1/3 Shruti: Transcribing "${audio.title}" via Gemini...`);
     const transcript = await transcribeWithGemini(
       audioData.base64,
       safeMime,
