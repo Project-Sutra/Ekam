@@ -473,6 +473,21 @@ export const SaarApp: React.FC = () => {
                 </button>
               </div>
 
+              {statusNote && (
+                <div
+                  style={{
+                    marginBottom: 10,
+                    padding: '6px 10px',
+                    fontSize: 13,
+                    background: statusNote.toLowerCase().includes('error') ? '#fdecea' : '#f3efe6',
+                    border: statusNote.toLowerCase().includes('error') ? '1px solid #d93025' : '1px solid #d4c9b5',
+                    color: statusNote.toLowerCase().includes('error') ? '#a50e0e' : '#1c1e21'
+                  }}
+                >
+                  {statusNote}
+                </div>
+              )}
+
               {showPlayer && playbackUrl && (
                 <div style={{ marginBottom: 10 }}>
                   <audio controls controlsList="nodownload" src={playbackUrl} style={{ width: '100%' }} />
