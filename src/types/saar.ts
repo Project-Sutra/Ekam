@@ -1,0 +1,101 @@
+export type PostureMode = 'swayam' | 'samwad' | 'vyakhya';
+export type LadderTier = 1 | 2;
+export type AudioSourceKind = 'kshana' | 'sim' | 'upload' | 'backup';
+
+export type ModelFamily =
+  | 'google'
+  | 'sarvam'
+  | 'claude'
+  | 'qwen'
+  | 'ai2'
+  | 'inkling'
+  | 'meta'
+  | 'mistral'
+  | 'deepseek'
+  | 'local_llama';
+
+export interface KshanaIdentity {
+  deviceId: string;
+  firmwareVersion: string;
+  flashTotalBytes: number;
+  flashUsedBytes: number;
+  clipCount: number;
+}
+
+export interface KshanaClipMeta {
+  clipId: string;
+  posture: PostureMode;
+  durationMs: number;
+  sizeBytes: number;
+  sha256: string;
+}
+
+export interface PairedKshanaDevice {
+  deviceId: string;
+  pairSecret: string;
+  pairedAtIso: string;
+  label?: string;
+}
+
+export interface AudioRecordItem {
+  id: string;
+  title: string;
+  sourceKind: AudioSourceKind;
+  posture: PostureMode;
+  createdAtIso: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrlOrBlobUrl: string;
+  transcriptHint?: string;
+}
+
+export interface PdfSourceItem {
+  id: string;
+  title: string;
+  fileName: string;
+  sizeBytes: number;
+  extractedText: string;
+  addedAtIso: string;
+}
+
+export interface ShrutiArtifact {
+  id: string;
+  audioId: string;
+  tier: LadderTier;
+  engineUsed: string;
+  languageHint: string;
+  transcript: string;
+  createdAtIso: string;
+}
+
+export interface SmaranArtifact {
+  id: string;
+  audioId: string;
+  shrutiId: string;
+  tier: LadderTier;
+  posture: PostureMode;
+  title: string;
+  summary: string;
+  keyPoints: string[];
+  wikiLinks: string[];
+  createdAtIso: string;
+}
+
+export interface MannanSynthesis {
+  id: string;
+  title: string;
+  tier: LadderTier;
+  sourceAudioIds: string[];
+  sourceSmaranIds: string[];
+  sourcePdfIds: string[];
+  bodyMarkdown: string;
+  updatedAtIso: string;
+}
+
+export interface SaarVaultState {
+  audios: AudioRecordItem[];
+  pdfs: PdfSourceItem[];
+  shrutis: ShrutiArtifact[];
+  smarans: SmaranArtifact[];
+  mannans: MannanSynthesis[];
+}
