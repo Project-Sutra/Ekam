@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { CommonCloudVault } from '../common/cloudVault';
 import {
+  ByokKeys,
   clearVaultState,
   deleteAudioFileFromDisk,
   EMPTY_VAULT_STATE,
-  exportMarkdownFile,
+  exportTextFile,
+  loadByokKeys,
   loadVaultState,
   resolveAudioPlaybackUrl,
+  saveByokKeys,
+  saveTextToLocalDevice,
   saveVaultState
 } from '../common/localStore';
 import { CommonProviderClient } from '../common/providerClient';
@@ -34,18 +38,22 @@ const providerClient = new CommonProviderClient();
 
 export const SaarApp: React.FC = () => {
   const [vault, setVault] = useState<SaarVaultState>(EMPTY_VAULT_STATE);
+  const [keys, setKeys] = useState<ByokKeys>({ googleApiKey: '', sarvamApiKey: '' });
+  const [showKeyBox, setShowKeyBox] = useState<boolean>(false);
   const [selectedAudioId, setSelectedAudioId] = useState<string>('');
   const [showPlayer, setShowPlayer] = useState<boolean>(false);
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
-  const [tier, setTier] = useState<LadderTier>(1);
+  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [tier, setTier] = useState<LadderTier>(2);
   const [posture, setPosture] = useState<PostureMode>('swayam');
   const [family, setFamily] = useState<ModelFamily>('google');
+  const [languageHint, setLanguageHint] = useState<string>('auto');
   const [mixMode, setMixMode] = useState<'new' | 'existing'>('new');
   const [targetMannanId, setTargetMannanId] = useState<string>('');
   const [selectedAudioIds, setSelectedAudioIds] = useState<string[]>([]);
   const [selectedSmaranIds, setSelectedSmaranIds] = useState<string[]>([]);
   const [selectedPdfIds, setSelectedPdfIds] = useState<string[]>([]);
-  const [statusNote, setStatusNote] = useState<string>('Ready — Crash-proof Tier 1 Saar.');
+  const [statusNote, setStatusNote] = useState<string>('Ready — Tier 2 BYOK Saar (add Gemini or Sarvam key to transcribe).');
 
   useEffect(() => {
     loadVaultState().then((loaded) => {
@@ -53,12 +61,30 @@ export const SaarApp: React.FC = () => {
       if (loaded.audios[0]) setSelectedAudioId(loaded.audios[0].id);
       if (loaded.mannans[0]) setTargetMannanId(loaded.mannans[0].id);
     });
+    loadByokKeys().then((loadedKeys) => {
+      setKeys(loadedKeys);
+      if (!loadedKeys.googleApiKey && !loadedKeys.sarvamApiKey) {
+        setShowKeyBox(true);
+      }
+    });
   }, []);
 
   useEffect(() => {
     setShowPlayer(false);
     setPlaybackUrl(null);
   }, [selectedAudioId]);
+
+  function getActiveApiKey(): string {
+    if (family === 'sarvam') return keys.sarvamApiKey.trim();
+    if (family === 'google') return keys.googleApiKey.trim();
+    return keys.googleApiKey.trim();
+  }
+
+  async function handleSaveKeys() {
+    await saveByokKeys(keys);
+    setShowKeyBox(false);
+    setStatusNote('API keys saved locally on device.');
+  }
 
   async function persist(next: SaarVaultState, note?: string) {
     try {
@@ -141,12 +167,21 @@ export const SaarApp: React.FC = () => {
     }
   }
 
-  async function handleExportMarkdown(title: string, markdown: string) {
+  async function handleShareExport(title: string, text: string) {
     try {
-      const msg = await exportMarkdownFile(`${title}.md`, markdown);
+      const msg = await exportTextFile(title, text);
       setStatusNote(msg);
     } catch (err) {
-      setStatusNote(`Export error: ${err instanceof Error ? err.message : 'Unable to export'}`);
+      setStatusNote(`Share error: ${err instanceof Error ? err.message : 'Unable to share'}`);
+    }
+  }
+
+  async function handleSaveLocalFile(title: string, text: string) {
+    try {
+      const msg = await saveTextToLocalDevice(title, text);
+      setStatusNote(msg);
+    } catch (err) {
+      setStatusNote(`Local save error: ${err instanceof Error ? err.message : 'Unable to save'}`);
     }
   }
 
@@ -167,7 +202,7 @@ export const SaarApp: React.FC = () => {
       const item = await ingestUploadedAudioFile(file, { posture, sourceKind: 'upload' });
       const next: SaarVaultState = { ...vault, audios: [item, ...vault.audios] };
       setSelectedAudioId(item.id);
-      await persist(next, `Uploaded "${item.title}" — ready to process (playback optional).`);
+      await persist(next, `Uploaded "${item.title}" — tap Process Selected Audio.`);
     } catch (err) {
       setStatusNote(`Upload error: ${err instanceof Error ? err.message : 'Failed to load file'}`);
     }
@@ -188,25 +223,43 @@ export const SaarApp: React.FC = () => {
 
   async function processSelectedAudio() {
     const audio = vault.audios.find((a) => a.id === selectedAudioId);
-    if (!audio) return;
+    if (!audio || isProcessing) return;
 
+    const apiKey = getActiveApiKey();
+    if (tier === 2 && !apiKey) {
+      setShowKeyBox(true);
+      setStatusNote(`Enter your ${family.toUpperCase()} API key above for Tier 2, or switch to Tier 1.`);
+      return;
+    }
+
+    setIsProcessing(true);
     try {
-      const shruti: ShrutiArtifact = runShruti(audio, { tier });
+      setStatusNote(`1/3 Shruti: Transcribing "${audio.title}"...`);
+      const shruti: ShrutiArtifact = await runShruti(audio, {
+        tier,
+        family,
+        apiKey,
+        languageHint
+      });
+
+      setStatusNote(`2/3 Smaran: Structuring (${audio.posture})...`);
       const smaran: SmaranArtifact = await runSmaran(
         shruti,
         {
           tier,
           posture: audio.posture,
-          providerConfig: { family, modelId: 'default' }
+          providerConfig: { family, modelId: 'default', apiKey }
         },
         providerClient
       );
+
+      setStatusNote('3/3 Mannan: Synthesizing...');
       const mannan: MannanSynthesis = await runMannanSynthesis(
         [smaran],
         {
           tier,
           intent: 'digest',
-          providerConfig: { family, modelId: 'default' }
+          providerConfig: { family, modelId: 'default', apiKey }
         },
         providerClient
       );
@@ -218,9 +271,11 @@ export const SaarApp: React.FC = () => {
         mannans: [mannan, ...vault.mannans]
       };
       setTargetMannanId(mannan.id);
-      await persist(next, `Processed "${audio.title}" through Shruti → Smaran → Mannan (Tier ${tier}).`);
+      await persist(next, `Done! Processed "${audio.title}" via ${shruti.engineUsed}.`);
     } catch (err) {
       setStatusNote(`Processing error: ${err instanceof Error ? err.message : 'Failed'}`);
+    } finally {
+      setIsProcessing(false);
     }
   }
 
@@ -228,6 +283,10 @@ export const SaarApp: React.FC = () => {
     const chosenAudios = vault.audios.filter((a) => selectedAudioIds.includes(a.id));
     const chosenSmarans = vault.smarans.filter((s) => selectedSmaranIds.includes(s.id));
     const chosenPdfs = vault.pdfs.filter((p) => selectedPdfIds.includes(p.id));
+    if (chosenAudios.length + chosenSmarans.length + chosenPdfs.length === 0) {
+      setStatusNote('Check at least one Audio, Smaran, or PDF box before mixing.');
+      return;
+    }
     const existing = vault.mannans.find((m) => m.id === targetMannanId);
 
     const mixed = mixSourcesIntoMannan({
@@ -267,15 +326,15 @@ export const SaarApp: React.FC = () => {
         margin: '0 auto'
       }}
     >
-      <h2>Saar — Step-Laddered Core</h2>
+      <h2>Saar — Tier 2 BYOK Core</h2>
       <p><strong>Status:</strong> {statusNote}</p>
 
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
         <label>
-          Step Tier:{' '}
+          Tier:{' '}
           <select value={tier} onChange={(e) => setTier(Number(e.target.value) as LadderTier)}>
-            <option value={1}>Tier 1 (Basic / Fast)</option>
-            <option value={2}>Tier 2 (ASR / BYOK Hook)</option>
+            <option value={2}>Tier 2 (Real BYOK)</option>
+            <option value={1}>Tier 1 (Offline Stub)</option>
           </select>
         </label>
         <label>
@@ -287,24 +346,64 @@ export const SaarApp: React.FC = () => {
           </select>
         </label>
         <label>
-          Model Family:{' '}
+          Provider:{' '}
           <select value={family} onChange={(e) => setFamily(e.target.value as ModelFamily)}>
-            <option value="google">Google</option>
-            <option value="sarvam">Sarvam</option>
-            <option value="claude">Claude</option>
-            <option value="qwen">Qwen</option>
-            <option value="ai2">AI2</option>
-            <option value="inkling">Inkling</option>
-            <option value="meta">Meta</option>
-            <option value="mistral">Mistral</option>
-            <option value="deepseek">DeepSeek</option>
-            <option value="local_llama">Local llama.cpp</option>
+            <option value="google">Google Gemini</option>
+            <option value="sarvam">Sarvam AI</option>
+            <option value="local_llama">Local (Stub)</option>
           </select>
         </label>
-        <button onClick={() => persist(vault, 'Saved local vault snapshot.')}>Save Local</button>
+        <label>
+          Language:{' '}
+          <select value={languageHint} onChange={(e) => setLanguageHint(e.target.value)}>
+            <option value="auto">Auto / Hinglish</option>
+            <option value="en-IN">English (India)</option>
+            <option value="hi-IN">Hindi</option>
+            <option value="mr-IN">Marathi</option>
+            <option value="ta-IN">Tamil</option>
+            <option value="te-IN">Telugu</option>
+            <option value="bn-IN">Bengali</option>
+          </select>
+        </label>
+        <button onClick={() => setShowKeyBox((v) => !v)}>
+          {showKeyBox ? 'Hide API Keys' : 'API Keys'}
+        </button>
         <button onClick={syncCloudHook}>Cloud Sync Hook</button>
         <button onClick={handleClearVault} style={{ color: '#a00' }}>Clear Vault</button>
       </div>
+
+      {showKeyBox && (
+        <div style={{ border: '1px solid #d4c9b5', background: '#f3efe6', padding: 12, marginBottom: 14 }}>
+          <div style={{ marginBottom: 8 }}>
+            <strong>BYOK API Keys</strong> <small>(stored only on this device)</small>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <label>
+              Google Gemini API Key:{' '}
+              <input
+                type="password"
+                value={keys.googleApiKey}
+                onChange={(e) => setKeys({ ...keys, googleApiKey: e.target.value })}
+                placeholder="AIza..."
+                style={{ width: '100%', maxWidth: 380 }}
+              />
+            </label>
+            <label>
+              Sarvam AI API Key:{' '}
+              <input
+                type="password"
+                value={keys.sarvamApiKey}
+                onChange={(e) => setKeys({ ...keys, sarvamApiKey: e.target.value })}
+                placeholder="Sarvam subscription key..."
+                style={{ width: '100%', maxWidth: 380 }}
+              />
+            </label>
+            <div>
+              <button onClick={handleSaveKeys}>Save Keys Locally</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         {mockSource.getClips().map((c) => (
@@ -362,8 +461,12 @@ export const SaarApp: React.FC = () => {
             <div>
               <h4 style={{ marginTop: 0 }}>{activeAudio.title}</h4>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
-                <button onClick={processSelectedAudio} style={{ fontWeight: 'bold' }}>
-                  Process Selected Audio
+                <button
+                  onClick={processSelectedAudio}
+                  disabled={isProcessing}
+                  style={{ fontWeight: 'bold' }}
+                >
+                  {isProcessing ? 'Processing...' : 'Process Selected Audio'}
                 </button>
                 <button onClick={() => handleToggleListen(activeAudio)}>
                   {showPlayer ? 'Hide Player' : 'Listen (Optional)'}
@@ -376,51 +479,34 @@ export const SaarApp: React.FC = () => {
                 </div>
               )}
 
-              <p>
-                <strong>Shruti ({audioShrutis.length}):</strong> {audioShrutis[0]?.transcript || '—'}
+              <div style={{ marginBottom: 10 }}>
+                <strong>Shruti ({audioShrutis.length}):</strong>
                 {audioShrutis[0] && (
-                  <>
-                    <button
-                      style={{ marginLeft: 8 }}
-                      onClick={() => handleCopyText('Shruti', audioShrutis[0].transcript)}
-                    >
-                      Copy
-                    </button>
-                    <button
-                      style={{ marginLeft: 6 }}
-                      onClick={() =>
-                        handleExportMarkdown(`Shruti_${activeAudio.title}`, `# Shruti\n\n${audioShrutis[0].transcript}`)
-                      }
-                    >
-                      Export .md
-                    </button>
-                  </>
+                  <span style={{ marginLeft: 8 }}>
+                    <button onClick={() => handleCopyText('Shruti', audioShrutis[0].transcript)}>Copy</button>{' '}
+                    <button onClick={() => handleSaveLocalFile(`Shruti_${activeAudio.title}`, audioShrutis[0].transcript)}>Save Local</button>{' '}
+                    <button onClick={() => handleShareExport(`Shruti_${activeAudio.title}`, audioShrutis[0].transcript)}>Share .txt</button>
+                  </span>
                 )}
-              </p>
-              <p>
-                <strong>Smaran ({audioSmarans.length}):</strong> {audioSmarans[0]?.summary || '—'}
+                <pre style={{ whiteSpace: 'pre-wrap', margin: '4px 0', fontFamily: 'inherit' }}>
+                  {audioShrutis[0]?.transcript || '—'}
+                </pre>
+              </div>
+
+              <div style={{ marginBottom: 10 }}>
+                <strong>Smaran ({audioSmarans.length}):</strong>
                 {audioSmarans[0] && (
-                  <>
-                    <button
-                      style={{ marginLeft: 8 }}
-                      onClick={() => handleCopyText('Smaran', audioSmarans[0].summary)}
-                    >
-                      Copy
-                    </button>
-                    <button
-                      style={{ marginLeft: 6 }}
-                      onClick={() =>
-                        handleExportMarkdown(
-                          `Smaran_${activeAudio.title}`,
-                          `# ${audioSmarans[0].title}\n\n${audioSmarans[0].summary}\n\n${audioSmarans[0].wikiLinks.join(' ')}`
-                        )
-                      }
-                    >
-                      Export .md
-                    </button>
-                  </>
+                  <span style={{ marginLeft: 8 }}>
+                    <button onClick={() => handleCopyText('Smaran', audioSmarans[0].summary)}>Copy</button>{' '}
+                    <button onClick={() => handleSaveLocalFile(`Smaran_${activeAudio.title}`, audioSmarans[0].summary)}>Save Local</button>{' '}
+                    <button onClick={() => handleShareExport(`Smaran_${activeAudio.title}`, audioSmarans[0].summary)}>Share .txt</button>
+                  </span>
                 )}
-              </p>
+                <pre style={{ whiteSpace: 'pre-wrap', margin: '4px 0', fontFamily: 'inherit' }}>
+                  {audioSmarans[0]?.summary || '—'}
+                </pre>
+              </div>
+
               <p><strong>Mannan ({audioMannans.length}):</strong> {audioMannans[0]?.title || '—'}</p>
             </div>
           ) : (
@@ -513,7 +599,8 @@ export const SaarApp: React.FC = () => {
             <strong>{m.title}</strong>
             <div style={{ display: 'flex', gap: 6 }}>
               <button onClick={() => handleCopyText('Mannan', m.bodyMarkdown)}>Copy</button>
-              <button onClick={() => handleExportMarkdown(m.title, m.bodyMarkdown)}>Export .md</button>
+              <button onClick={() => handleSaveLocalFile(m.title, m.bodyMarkdown)}>Save Local</button>
+              <button onClick={() => handleShareExport(m.title, m.bodyMarkdown)}>Share .txt</button>
               <button onClick={() => handleDeleteMannan(m.id)} title="Delete Mannan">✕</button>
             </div>
           </div>
