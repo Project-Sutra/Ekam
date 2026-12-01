@@ -17,6 +17,7 @@
     "@capacitor/share": "^7.0.0",
     "@huggingface/transformers": "^4.3.2",
     "capacitor-voice-recorder": "^7.0.6",
+    "pdfjs-dist": "^4.10.38",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
