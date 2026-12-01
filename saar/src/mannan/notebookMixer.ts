@@ -26,54 +26,11 @@ export interface NotebookMixInput {
   };
 }
 
-function buildSourcePacket(input: NotebookMixInput): string {
-  const sections: string[] = [];
-
-  if (input.shrutis.length > 0) {
-    sections.push(
-      '=== SHRUTI TRANSCRIPTS (reconcile nuances & discrepancies across models) ===\n' +
-        input.shrutis
-          .map(
-            (s, idx) =>
-              `[Shruti ${idx + 1} · ${s.engineUsed}]\n${s.transcript}`
-          )
-          .join('\n\n')
-    );
-  }
-
-  if (input.smarans.length > 0) {
-    sections.push(
-      '=== SMARAN REFLECTIONS ===\n' +
-        input.smarans
-          .map((s, idx) => `[Smaran ${idx + 1} · ${s.title}]\n${s.summary}`)
-          .join('\n\n')
-    );
-  }
-
-  if (input.pdfs.length > 0) {
-    sections.push(
-      '=== DOCUMENTS / PDFs ===\n' +
-        input.pdfs
-          .map((p, idx) => `[Doc ${idx + 1} · ${p.fileName}]\n${p.extractedText.slice(0, 8000)}`)
-          .join('\n\n')
-    );
-  }
-
-  if (sections.length === 0 && input.audios.length > 0) {
-    sections.push(
-      '=== AUDIO METADATA ===\n' +
-        input.audios.map((a) => `- ${a.title} (${a.posture})`).join('\n')
-    );
-  }
-
-  return sections.join('\n\n');
-}
-
 export async function runLiveNotebookMix(
   input: NotebookMixInput,
   providerClient: CommonProviderClient
 ): Promise<MannanSynthesis> {
-  const sourcePacket = buildSourcePacket(input);
+  const nowIso = new Date().toISOString();
 
   const sourceAudioIds = Array.from(
     new Set([
@@ -104,26 +61,48 @@ export async function runLiveNotebookMix(
     ])
   );
 
-  const existingContext =
-    input.targetMode === 'existing' && input.existingMannan
-      ? `=== EXISTING MANNAN TO UPDATE ===\n${input.existingMannan.bodyMarkdown}\n\n`
-      : '';
+  // Build separate SmaranArtifact items for each selected source so PDFs and transcripts are equally weighted
+  const itemsToSynthesize: SmaranArtifact[] = [];
 
-  const syntheticSmaran: SmaranArtifact = {
-    id: `mix_input_${Date.now()}`,
-    audioId: sourceAudioIds[0] || 'mixed',
-    shrutiId: input.shrutis[0]?.id || 'mixed',
-    tier: input.tier,
-    posture: 'samwad',
-    title: 'Multi-Source Mannan Mix',
-    summary: `${existingContext}${sourcePacket}`,
-    keyPoints: [],
-    wikiLinks: [],
-    createdAtIso: new Date().toISOString()
-  };
+  for (const sh of input.shrutis) {
+    itemsToSynthesize.push({
+      id: `mix_shr_${sh.id}`,
+      audioId: sh.audioId,
+      shrutiId: sh.id,
+      tier: input.tier,
+      posture: 'samwad',
+      title: `Shruti Transcript (${sh.engineUsed})`,
+      summary: sh.transcript,
+      keyPoints: [],
+      wikiLinks: [],
+      createdAtIso: nowIso
+    });
+  }
+
+  for (const sm of input.smarans) {
+    itemsToSynthesize.push(sm);
+  }
+
+  for (const pdf of input.pdfs) {
+    const body = pdf.extractedText?.trim()
+      ? pdf.extractedText.slice(0, 12000)
+      : '(Document had no extractable text)';
+    itemsToSynthesize.push({
+      id: `mix_pdf_${pdf.id}`,
+      audioId: sourceAudioIds[0] || 'document',
+      shrutiId: pdf.id,
+      tier: input.tier,
+      posture: 'vyakhya',
+      title: `Document: ${pdf.fileName}`,
+      summary: body,
+      keyPoints: [],
+      wikiLinks: [],
+      createdAtIso: nowIso
+    });
+  }
 
   const result = await runMannanSynthesis(
-    [syntheticSmaran],
+    itemsToSynthesize,
     {
       tier: input.tier,
       intent: 'digest',
@@ -132,19 +111,26 @@ export async function runLiveNotebookMix(
     providerClient
   );
 
+  const isAppend = input.targetMode === 'existing' && Boolean(input.existingMannan);
+  const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  // Never destroy existing Mannan text on append — preserve original and append the new synthesis cleanly
+  const combinedBody =
+    isAppend && input.existingMannan
+      ? `${input.existingMannan.bodyMarkdown}\n\n---\n### Added Synthesis (${stamp})\n${result.bodyMarkdown}`
+      : result.bodyMarkdown;
+
   const defaultTitle =
     input.customTitle?.trim() ||
-    (input.targetMode === 'existing' && input.existingMannan
+    (isAppend && input.existingMannan
       ? input.existingMannan.title
-      : `Mannan Mix (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`);
+      : `Mannan Mix (${stamp})`);
 
   return {
     ...result,
-    id:
-      input.targetMode === 'existing' && input.existingMannan
-        ? input.existingMannan.id
-        : result.id,
+    id: isAppend && input.existingMannan ? input.existingMannan.id : result.id,
     title: defaultTitle,
+    bodyMarkdown: combinedBody,
     sourceAudioIds,
     sourceSmaranIds,
     sourcePdfIds
