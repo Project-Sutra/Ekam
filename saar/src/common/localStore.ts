@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Preferences } from '@capacitor/preferences';
+import { Share } from '@capacitor/share';
 import { AudioRecordItem, SaarVaultState } from '../types/saar';
 
 const VAULT_KEY = 'sutra_saar_vault_v2';
@@ -15,10 +16,6 @@ export const EMPTY_VAULT_STATE: SaarVaultState = {
   mannans: []
 };
 
-/**
- * Strip heavy Base64 / runtime blob URLs before writing to Preferences.
- * Preferences only ever stores lightweight JSON metadata so it can never crash Android.
- */
 function sanitizeForPreferences(state: SaarVaultState): SaarVaultState {
   return {
     ...state,
@@ -31,9 +28,7 @@ function sanitizeForPreferences(state: SaarVaultState): SaarVaultState {
 
 export async function loadVaultState(): Promise<SaarVaultState> {
   try {
-    // Clean up legacy v1 key that may hold oversized Base64 blobs
     await Preferences.remove({ key: LEGACY_VAULT_KEY }).catch(() => {});
-
     const { value } = await Preferences.get({ key: VAULT_KEY });
     if (!value) return { ...EMPTY_VAULT_STATE };
     const parsed = JSON.parse(value) as Partial<SaarVaultState>;
@@ -114,18 +109,31 @@ export async function clearVaultState(): Promise<void> {
   }
 }
 
+/**
+ * Exports Markdown via Android/iOS native Share sheet (writes to Directory.Cache,
+ * which needs zero storage permissions and works on Android 11–16).
+ * Falls back to standard file download in desktop/mobile browsers.
+ */
 export async function exportMarkdownFile(fileName: string, content: string): Promise<string> {
   const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+
   if (Capacitor.isNativePlatform()) {
-    const path = `Saar_Exports/${safeName}`;
     await Filesystem.writeFile({
-      path,
+      path: safeName,
       data: content,
-      directory: Directory.Documents,
-      encoding: Encoding.UTF8,
-      recursive: true
+      directory: Directory.Cache,
+      encoding: Encoding.UTF8
     });
-    return `Saved to Documents/${path}`;
+    const { uri } = await Filesystem.getUri({
+      path: safeName,
+      directory: Directory.Cache
+    });
+    await Share.share({
+      title: safeName,
+      files: [uri],
+      dialogTitle: 'Save or Share Saar Output'
+    });
+    return `Opened share/save sheet for ${safeName}`;
   }
 
   const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
