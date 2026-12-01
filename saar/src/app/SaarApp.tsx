@@ -288,8 +288,11 @@ export const SaarApp: React.FC = () => {
     const audio = vault.audios.find((a) => a.id === selectedAudioId);
     if (!audio || isProcessing) return;
 
-    const apiKey = getActiveApiKey();
-    if (tier === 2 && !apiKey) {
+    const isOfflineWhisper = family === 'local_llama';
+    const effectiveTier: LadderTier = isOfflineWhisper ? 1 : tier;
+    const apiKey = isOfflineWhisper ? '' : getActiveApiKey();
+
+    if (effectiveTier === 2 && !apiKey) {
       setActiveTab('settings');
       setStatusNote(`Error: Enter your ${family.toUpperCase()} API key in Settings for Tier 2.`);
       return;
@@ -298,7 +301,7 @@ export const SaarApp: React.FC = () => {
     setIsProcessing(true);
     try {
       const shruti: ShrutiArtifact = await runShruti(audio, {
-        tier,
+        tier: effectiveTier,
         family,
         apiKey,
         languageHint,
@@ -309,7 +312,7 @@ export const SaarApp: React.FC = () => {
       const smaran: SmaranArtifact = await runSmaran(
         shruti,
         {
-          tier,
+          tier: effectiveTier,
           posture: audio.posture,
           providerConfig: { family, modelId: 'default', apiKey }
         },
@@ -320,7 +323,7 @@ export const SaarApp: React.FC = () => {
       const mannan: MannanSynthesis = await runMannanSynthesis(
         [smaran],
         {
-          tier,
+          tier: effectiveTier,
           intent: 'digest',
           providerConfig: { family, modelId: 'default', apiKey }
         },
@@ -394,7 +397,7 @@ export const SaarApp: React.FC = () => {
           </div>
         </div>
         <span className="saar-badge">
-          {tier === 2 ? `${family === 'sarvam' ? 'Sarvam' : 'Gemini'} · Tier 2` : 'Offline Stub · Tier 1'}
+          {family === 'local_llama' ? 'Offline Whisper · On-Device' : tier === 2 ? `${family === 'sarvam' ? 'Sarvam' : 'Gemini'} · Tier 2` : 'Offline · Tier 1'}
         </span>
       </header>
 
@@ -479,7 +482,7 @@ export const SaarApp: React.FC = () => {
                 >
                   <option value="sarvam">Sarvam AI (Long Audio)</option>
                   <option value="google">Google Gemini</option>
-                  <option value="local_llama">Local (Stub)</option>
+                  <option value="local_llama">Offline Whisper (On-Device)</option>
                 </select>
               </div>
 
