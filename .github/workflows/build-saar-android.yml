@@ -2,69 +2,63 @@ name: Build Saar Android APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ main ]
     paths:
-      - "saar/**"
-      - ".github/workflows/build-saar-android.yml"
-    tags: [ "saar-v*" ]
+      - 'saar/**'
+      - '.github/workflows/build-saar-android.yml'
   workflow_dispatch:
 
 jobs:
-  android-apk:
+  build-android:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    defaults:
-      run:
-        working-directory: saar
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: '22'
 
       - name: Setup Java 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v4
         with:
-          distribution: "temurin"
-          java-version: "21"
+          distribution: 'temurin'
+          java-version: '21'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@v3
 
-      - name: Install dependencies & build web app
+      - name: Install dependencies & build web bundle
+        working-directory: saar
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+          npm install
           npm run build
 
-      - name: Sync Capacitor Android & assemble debug APK
+      - name: Add & sync Capacitor Android
+        working-directory: saar
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
-          - name: Add Android microphone permission
+
+      - name: Add Android microphone permission
         run: |
           MANIFEST="saar/android/app/src/main/AndroidManifest.xml"
-          grep -q "RECORD_AUDIO" "$MANIFEST" || sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <application|' "$MANIFEST"
-          cd android && ./gradlew assembleDebug
+          if ! grep -q "RECORD_AUDIO" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <application|' "$MANIFEST"
+          fi
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v7
+      - name: Build Debug APK
+        working-directory: saar/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload Saar APK
+        uses: actions/upload-artifact@v4
         with:
-          name: saar-android-debug-${{ github.run_number }}
+          name: saar-android-debug-apk
           path: saar/android/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Publish GitHub Release on Tag Push
-        if: startsWith(github.ref, 'refs/tags/saar-v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: saar/android/app/build/outputs/apk/debug/app-debug.apk
