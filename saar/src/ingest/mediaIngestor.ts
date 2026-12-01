@@ -98,7 +98,10 @@ export async function ingestPdfOrTextFile(file: File): Promise<PdfSourceItem> {
 
   return {
     id: `pdf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: file.name,
     fileName: file.name,
-    extractedText: extractedText.slice(0, 40000)
+    sizeBytes: file.size,
+    extractedText: extractedText.slice(0, 40000),
+    addedAtIso: new Date().toISOString()
   };
 }
