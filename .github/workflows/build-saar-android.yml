@@ -51,6 +51,10 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+          - name: Add Android microphone permission
+        run: |
+          MANIFEST="saar/android/app/src/main/AndroidManifest.xml"
+          grep -q "RECORD_AUDIO" "$MANIFEST" || sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <application|' "$MANIFEST"
           cd android && ./gradlew assembleDebug
 
       - name: Upload APK artifact
