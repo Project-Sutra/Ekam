@@ -62,13 +62,11 @@ export async function ingestUploadedAudioFile(
 }
 
 async function extractTextFromPdfFile(file: File): Promise<string> {
-  // Import worker module directly so pdfjs-dist runs reliably inside Android WebView
   if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
     try {
       // @ts-ignore — pdf.worker.min.mjs has no TypeScript declaration file
       await import('pdfjs-dist/build/pdf.worker.min.mjs');
     } catch {
-      // Fallback to URL if direct import is unavailable
       pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
         'pdfjs-dist/build/pdf.worker.min.mjs',
         import.meta.url
