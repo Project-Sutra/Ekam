@@ -45,7 +45,10 @@ export interface AudioRecordItem {
   createdAtIso: string;
   mimeType: string;
   sizeBytes: number;
-  dataUrlOrBlobUrl: string;
+  /** Relative path in Capacitor Filesystem (Directory.Data) when saved natively */
+  storagePath?: string;
+  /** Runtime-only playback URL (never persisted as huge Base64 in Preferences) */
+  dataUrlOrBlobUrl?: string;
   transcriptHint?: string;
 }
 
