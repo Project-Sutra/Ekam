@@ -384,8 +384,14 @@ export const SaarApp: React.FC = () => {
     if (!file) return;
     try {
       const pdf = await ingestPdfOrTextFile(file);
+      const charCount = pdf.extractedText.trim().length;
       const next: SaarVaultState = { ...vault, pdfs: [pdf, ...vault.pdfs] };
-      await persist(next, `Added document: ${pdf.fileName}`);
+      await persist(
+        next,
+        charCount > 0
+          ? `Added document: ${pdf.fileName} (${charCount.toLocaleString()} chars extracted)`
+          : `Warning: "${pdf.fileName}" extracted 0 characters.`
+      );
     } catch (err) {
       setStatusNote(`Document error: ${err instanceof Error ? err.message : 'Failed to read doc'}`);
     }
@@ -972,7 +978,10 @@ export const SaarApp: React.FC = () => {
                           )
                         }
                       />{' '}
-                      {p.fileName}
+                      {p.fileName}{' '}
+                      <small style={{ color: 'var(--charcoal-muted)' }}>
+                        ({(p.extractedText?.trim().length || 0).toLocaleString()} chars)
+                      </small>
                     </label>
                     <button className="saar-btn saar-btn-sm" onClick={() => handleDeletePdf(p.id)}>✕</button>
                   </div>
