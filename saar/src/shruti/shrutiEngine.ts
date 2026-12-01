@@ -2,6 +2,7 @@ import { readAudioAsBase64 } from '../common/localStore';
 import { inferAudioMimeType } from '../ingest/mediaIngestor';
 import { AudioRecordItem, LadderTier, ModelFamily, ShrutiArtifact } from '../types/saar';
 import { splitBase64AudioForSarvam } from './audioChunker';
+import { transcribeWithOfflineWhisper } from './whisperOffline';
 
 export interface ShrutiRunOptions {
   tier: LadderTier;
@@ -124,6 +125,27 @@ export async function runShruti(
   opts: ShrutiRunOptions
 ): Promise<ShrutiArtifact> {
   const lang = opts.languageHint || 'auto';
+
+  if (opts.family === 'local_llama') {
+    const audioData = await readAudioAsBase64(audio);
+    if (!audioData) {
+      throw new Error('Could not read audio bytes from device storage. Please re-upload or re-record.');
+    }
+    const transcript = await transcribeWithOfflineWhisper(
+      audioData.base64,
+      lang,
+      opts.onProgress
+    );
+    return {
+      id: `shr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      audioId: audio.id,
+      tier: 1,
+      engineUsed: 'whisper-tiny-offline-wasm',
+      languageHint: lang,
+      transcript,
+      createdAtIso: new Date().toISOString()
+    };
+  }
 
   if (opts.tier === 2 && opts.apiKey?.trim()) {
     const audioData = await readAudioAsBase64(audio);
