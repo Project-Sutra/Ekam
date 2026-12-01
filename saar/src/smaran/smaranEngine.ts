@@ -11,15 +11,30 @@ function extractWikiLinks(text: string): string[] {
   const words = text
     .split(/[^\p{L}\p{N}_-]+/u)
     .filter((w) => w.length >= 5)
-    .slice(0, 3);
-  return words.map((w) => `[[${w}]]`);
+    .slice(0, 4);
+  return Array.from(new Set(words)).map((w) => `[[${w}]]`);
 }
 
-/**
- * Step-laddered Smaran:
- * Tier 1: Fast deterministic structuring from transcript.
- * Tier 2: Multi-family BYOK / local model structuring + posture framing + wiki-links.
- */
+function buildPosturePrompt(posture: PostureMode): string {
+  if (posture === 'samwad') {
+    return (
+      'You are Saar (Smaran engine) in Samwad (group discussion) mode. ' +
+      'Identify the participants clearly, summarize the discussion concisely, list key decisions and action items with owners, ' +
+      'and end with 3-5 [[Wiki-Links]] for main topics.'
+    );
+  }
+  if (posture === 'vyakhya') {
+    return (
+      'You are Saar (Smaran engine) in Vyakhya (lecture/talk) mode. ' +
+      'Produce a calm, structured summary with core concepts, key takeaways, and 3-5 [[Wiki-Links]].'
+    );
+  }
+  return (
+    'You are Saar (Smaran engine) in Swayam (solo reflection) mode. ' +
+    'Produce a calm, concise summary capturing the core intent, key thoughts, and 3-5 [[Wiki-Links]].'
+  );
+}
+
 export async function runSmaran(
   shruti: ShrutiArtifact,
   opts: SmaranRunOptions,
@@ -35,10 +50,10 @@ export async function runSmaran(
   const wikiLinks = extractWikiLinks(shruti.transcript);
 
   let finalSummary = summary;
-  if (opts.tier === 2) {
+  if (opts.tier === 2 && opts.providerConfig.apiKey?.trim()) {
     const res = await providerClient.complete({
       config: opts.providerConfig,
-      systemPrompt: `Structure a ${opts.posture} note clearly with key points and entities.`,
+      systemPrompt: buildPosturePrompt(opts.posture),
       userPrompt: shruti.transcript
     });
     finalSummary = res.text;
