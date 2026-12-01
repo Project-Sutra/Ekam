@@ -1,52 +1,52 @@
 import { Capacitor } from '@capacitor/core';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { saveAudioFileToDisk } from '../common/localStore';
-import { AudioRecordItem, AudioSourceKind, PdfSourceItem, PostureMode } from '../types/saar';
+import { AudioRecordItem, PdfSourceItem, PostureMode } from '../types/saar';
 
-export function inferAudioMimeType(fileName: string, rawType?: string): string {
-  if (rawType && rawType.startsWith('audio/')) return rawType;
-  const ext = (fileName.split('.').pop() || '').toLowerCase();
-  const map: Record<string, string> = {
-    wav: 'audio/wav',
-    mp3: 'audio/mpeg',
-    m4a: 'audio/mp4',
-    mp4: 'audio/mp4',
-    aac: 'audio/aac',
-    ogg: 'audio/ogg',
-    opus: 'audio/opus',
-    webm: 'audio/webm',
-    flac: 'audio/flac'
-  };
-  return map[ext] || 'audio/wav';
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+export function inferAudioMimeType(fileName: string, fallbackMime?: string): string {
+  if (fallbackMime && fallbackMime.startsWith('audio/')) {
+    return fallbackMime;
+  }
+  const lower = (fileName || '').toLowerCase();
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.m4a') || lower.endsWith('.mp4')) return 'audio/mp4';
+  if (lower.endsWith('.aac')) return 'audio/aac';
+  if (lower.endsWith('.ogg') || lower.endsWith('.opus')) return 'audio/ogg';
+  if (lower.endsWith('.webm')) return 'audio/webm';
+  if (lower.endsWith('.flac')) return 'audio/flac';
+  return 'audio/wav';
 }
 
-function fileToBase64Payload(file: File): Promise<string> {
+function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      const result = String(reader.result ?? '');
-      const commaIdx = result.indexOf(',');
-      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      const res = String(reader.result || '');
+      const commaIdx = res.indexOf(',');
+      resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
     };
-    reader.onerror = () => reject(new Error(`Failed to read audio file ${file.name}`));
+    reader.onerror = () => reject(new Error('Failed to read file as base64.'));
     reader.readAsDataURL(file);
   });
 }
 
 export async function ingestUploadedAudioFile(
   file: File,
-  options: {
-    posture: PostureMode;
-    sourceKind?: Extract<AudioSourceKind, 'upload' | 'backup'>;
-    transcriptHint?: string;
-  }
+  opts: { posture: PostureMode; sourceKind: 'upload' | 'kshana_mock' }
 ): Promise<AudioRecordItem> {
   const id = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const mimeType = inferAudioMimeType(file.name, file.type);
+
   let storagePath: string | undefined;
   let playbackUrl: string | undefined;
 
   if (Capacitor.isNativePlatform()) {
-    const base64Payload = await fileToBase64Payload(file);
-    storagePath = await saveAudioFileToDisk(id, file.name, base64Payload);
+    const base64 = await fileToBase64(file);
+    storagePath = await saveAudioFileToDisk(id, file.name, base64);
   } else {
     playbackUrl = URL.createObjectURL(file);
   }
@@ -54,30 +54,50 @@ export async function ingestUploadedAudioFile(
   return {
     id,
     title: file.name,
-    sourceKind: options.sourceKind ?? 'upload',
-    posture: options.posture,
+    sourceKind: opts.sourceKind,
+    posture: opts.posture,
     createdAtIso: new Date().toISOString(),
-    mimeType: inferAudioMimeType(file.name, file.type),
+    mimeType,
     sizeBytes: file.size,
     storagePath,
-    dataUrlOrBlobUrl: playbackUrl,
-    transcriptHint: options.transcriptHint
+    dataUrlOrBlobUrl: playbackUrl
   };
 }
 
-export async function ingestPdfOrTextFile(file: File, manualNoteExcerpt?: string): Promise<PdfSourceItem> {
-  const rawText = await file.text().catch(() => '');
-  const cleaned = (manualNoteExcerpt || rawText || `PDF/Document reference: ${file.name} (${file.size} bytes)`)
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 2000);
+async function extractTextFromPdfFile(file: File): Promise<string> {
+  const arrayBuffer = await file.arrayBuffer();
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
+  const pdf = await loadingTask.promise;
+  const pageTexts: string[] = [];
+
+  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+    const page = await pdf.getPage(pageNum);
+    const content = await page.getTextContent();
+    const strings = content.items
+      .map((item) => ('str' in item ? String(item.str) : ''))
+      .filter(Boolean);
+    if (strings.length > 0) {
+      pageTexts.push(`[Page ${pageNum}]\n${strings.join(' ')}`);
+    }
+  }
+
+  return pageTexts.join('\n\n').trim() || '(No extractable text found in PDF)';
+}
+
+export async function ingestPdfOrTextFile(file: File): Promise<PdfSourceItem> {
+  const lower = file.name.toLowerCase();
+  let extractedText = '';
+
+  if (lower.endsWith('.pdf') || file.type === 'application/pdf') {
+    extractedText = await extractTextFromPdfFile(file);
+  } else {
+    extractedText = (await file.text()).trim();
+  }
 
   return {
     id: `pdf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    title: file.name.replace(/\.pdf$/i, ''),
     fileName: file.name,
-    sizeBytes: file.size,
-    extractedText: cleaned,
-    addedAtIso: new Date().toISOString()
+    extractedText: extractedText.slice(0, 40000),
+    createdAtIso: new Date().toISOString()
   };
 }
