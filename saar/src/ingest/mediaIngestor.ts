@@ -3,11 +3,6 @@ import * as pdfjsLib from 'pdfjs-dist';
 import { saveAudioFileToDisk } from '../common/localStore';
 import { AudioRecordItem, AudioSourceKind, PdfSourceItem, PostureMode } from '../types/saar';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.min.mjs',
-  import.meta.url
-).toString();
-
 export function inferAudioMimeType(fileName: string, fallbackMime?: string): string {
   if (fallbackMime && fallbackMime.startsWith('audio/')) {
     return fallbackMime;
@@ -67,8 +62,24 @@ export async function ingestUploadedAudioFile(
 }
 
 async function extractTextFromPdfFile(file: File): Promise<string> {
+  // Import worker module directly so pdfjs-dist runs reliably inside Android WebView
+  if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+    try {
+      await import('pdfjs-dist/build/pdf.worker.min.mjs');
+    } catch {
+      // Fallback to URL if direct import is unavailable
+      pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+        'pdfjs-dist/build/pdf.worker.min.mjs',
+        import.meta.url
+      ).toString();
+    }
+  }
+
   const arrayBuffer = await file.arrayBuffer();
-  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
+  const loadingTask = pdfjsLib.getDocument({
+    data: new Uint8Array(arrayBuffer),
+    useSystemFonts: true
+  });
   const pdf = await loadingTask.promise;
   const pageTexts: string[] = [];
 
@@ -83,7 +94,7 @@ async function extractTextFromPdfFile(file: File): Promise<string> {
     }
   }
 
-  return pageTexts.join('\n\n').trim() || '(No extractable text found in PDF)';
+  return pageTexts.join('\n\n').trim();
 }
 
 export async function ingestPdfOrTextFile(file: File): Promise<PdfSourceItem> {
