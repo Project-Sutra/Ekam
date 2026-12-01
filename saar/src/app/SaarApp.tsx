@@ -24,7 +24,7 @@ import {
 } from '../ingest/voiceRecorder';
 import { MockKshanaClipSource } from '../kshana/mockClips';
 import { runMannanSynthesis } from '../mannan/mannanEngine';
-import { mixSourcesIntoMannan } from '../mannan/notebookMixer';
+import { runLiveNotebookMix } from '../mannan/notebookMixer';
 import { runShruti } from '../shruti/shrutiEngine';
 import { runSmaran } from '../smaran/smaranEngine';
 import {
@@ -44,6 +44,7 @@ const cloudVault = new CommonCloudVault();
 const providerClient = new CommonProviderClient();
 
 type ActiveTab = 'vault' | 'mixer' | 'settings';
+type RunMode = 'shruti_only' | 'shruti_smaran' | 'all_3';
 
 export const SaarApp: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>('vault');
@@ -61,7 +62,9 @@ export const SaarApp: React.FC = () => {
   const [languageHint, setLanguageHint] = useState<string>('auto');
   const [mixMode, setMixMode] = useState<'new' | 'existing'>('new');
   const [targetMannanId, setTargetMannanId] = useState<string>('');
-  const [selectedAudioIds, setSelectedAudioIds] = useState<string[]>([]);
+  const [runMode, setRunMode] = useState<RunMode>('shruti_only');
+  const [isMixing, setIsMixing] = useState<boolean>(false);
+  const [selectedShrutiIds, setSelectedShrutiIds] = useState<string[]>([]);
   const [selectedSmaranIds, setSelectedSmaranIds] = useState<string[]>([]);
   const [selectedPdfIds, setSelectedPdfIds] = useState<string[]>([]);
   const [statusNote, setStatusNote] = useState<string>('Ready — Upload audio to begin Shruti → Smaran → Mannan.');
@@ -172,7 +175,7 @@ export const SaarApp: React.FC = () => {
     setVault({ ...EMPTY_VAULT_STATE });
     setSelectedAudioId('');
     setTargetMannanId('');
-    setSelectedAudioIds([]);
+    setSelectedShrutiIds([]);
     setSelectedSmaranIds([]);
     setSelectedPdfIds([]);
     setShowPlayer(false);
@@ -191,7 +194,7 @@ export const SaarApp: React.FC = () => {
     if (selectedAudioId === audio.id) {
       setSelectedAudioId(next.audios[0]?.id || '');
     }
-    setSelectedAudioIds((prev) => prev.filter((id) => id !== audio.id));
+    setSelectedShrutiIds((prev) => prev.filter((id) => !vault.shrutis.some((s) => s.id === id && s.audioId === audio.id)));
     await persist(next, `Deleted audio: ${audio.title}`);
   }
 
@@ -244,6 +247,110 @@ export const SaarApp: React.FC = () => {
       setStatusNote(msg);
     } catch (err) {
       setStatusNote(`Share error: ${err instanceof Error ? err.message : 'Unable to share'}`);
+    }
+  }
+
+  async function handleRenameAudio(audio: AudioRecordItem) {
+    const nextName = window.prompt('Rename recording:', audio.title);
+    if (!nextName || !nextName.trim()) return;
+    const next: SaarVaultState = {
+      ...vault,
+      audios: vault.audios.map((a) => (a.id === audio.id ? { ...a, title: nextName.trim() } : a))
+    };
+    await persist(next, `Renamed recording to "${nextName.trim()}".`);
+  }
+
+  async function handleRenameShruti(shruti: ShrutiArtifact) {
+    const nextLabel = window.prompt('Rename Shruti run label:', shruti.engineUsed);
+    if (!nextLabel || !nextLabel.trim()) return;
+    const next: SaarVaultState = {
+      ...vault,
+      shrutis: vault.shrutis.map((s) =>
+        s.id === shruti.id ? { ...s, engineUsed: nextLabel.trim() } : s
+      )
+    };
+    await persist(next, `Renamed Shruti to "${nextLabel.trim()}".`);
+  }
+
+  async function handleDeleteShruti(shrutiId: string) {
+    const next: SaarVaultState = {
+      ...vault,
+      shrutis: vault.shrutis.filter((s) => s.id !== shrutiId)
+    };
+    setSelectedShrutiIds((prev) => prev.filter((id) => id !== shrutiId));
+    await persist(next, 'Deleted Shruti run.');
+  }
+
+  async function handleRenameSmaran(smaran: SmaranArtifact) {
+    const nextTitle = window.prompt('Rename Smaran reflection:', smaran.title);
+    if (!nextTitle || !nextTitle.trim()) return;
+    const next: SaarVaultState = {
+      ...vault,
+      smarans: vault.smarans.map((s) =>
+        s.id === smaran.id ? { ...s, title: nextTitle.trim() } : s
+      )
+    };
+    await persist(next, `Renamed Smaran to "${nextTitle.trim()}".`);
+  }
+
+  async function handleDeleteSmaran(smaranId: string) {
+    const next: SaarVaultState = {
+      ...vault,
+      smarans: vault.smarans.filter((s) => s.id !== smaranId)
+    };
+    setSelectedSmaranIds((prev) => prev.filter((id) => id !== smaranId));
+    await persist(next, 'Deleted Smaran reflection.');
+  }
+
+  async function handleRenameMannan(mannan: MannanSynthesis) {
+    const nextTitle = window.prompt('Rename Mannan synthesis:', mannan.title);
+    if (!nextTitle || !nextTitle.trim()) return;
+    const next: SaarVaultState = {
+      ...vault,
+      mannans: vault.mannans.map((m) =>
+        m.id === mannan.id ? { ...m, title: nextTitle.trim() } : m
+      )
+    };
+    await persist(next, `Renamed Mannan to "${nextTitle.trim()}".`);
+  }
+
+  async function handleRunSmaranFromShruti(shruti: ShrutiArtifact, audio: AudioRecordItem) {
+    if (isProcessing) return;
+    const isOfflineWhisper = family === 'local_llama';
+    const effectiveTier: LadderTier = isOfflineWhisper ? 1 : tier;
+    const apiKey = isOfflineWhisper ? '' : getActiveApiKey();
+
+    if (effectiveTier === 2 && !apiKey) {
+      setActiveTab('settings');
+      setStatusNote(`Error: Enter your ${family.toUpperCase()} API key in Settings for Tier 2.`);
+      return;
+    }
+
+    setIsProcessing(true);
+    try {
+      setStatusNote(`Smaran: Structuring from "${shruti.engineUsed}"...`);
+      const smaran: SmaranArtifact = await runSmaran(
+        shruti,
+        {
+          tier: effectiveTier,
+          posture: audio.posture,
+          providerConfig: { family, modelId: 'default', apiKey }
+        },
+        providerClient
+      );
+      const taggedSmaran: SmaranArtifact = {
+        ...smaran,
+        title: `${audio.title} · ${family === 'local_llama' ? 'Offline' : family}`
+      };
+      const next: SaarVaultState = {
+        ...vault,
+        smarans: [taggedSmaran, ...vault.smarans]
+      };
+      await persist(next, `Created Smaran from "${shruti.engineUsed}".`);
+    } catch (err) {
+      setStatusNote(`Smaran error: ${err instanceof Error ? err.message : 'Failed'}`);
+    } finally {
+      setIsProcessing(false);
     }
   }
 
@@ -308,36 +415,55 @@ export const SaarApp: React.FC = () => {
         onProgress: (msg) => setStatusNote(msg)
       });
 
-      setStatusNote(`2/3 Smaran: Structuring (${audio.posture})...`);
-      const smaran: SmaranArtifact = await runSmaran(
-        shruti,
-        {
-          tier: effectiveTier,
-          posture: audio.posture,
-          providerConfig: { family, modelId: 'default', apiKey }
-        },
-        providerClient
-      );
+      let nextSmarans = vault.smarans;
+      let nextMannans = vault.mannans;
 
-      setStatusNote('3/3 Mannan: Synthesizing...');
-      const mannan: MannanSynthesis = await runMannanSynthesis(
-        [smaran],
-        {
-          tier: effectiveTier,
-          intent: 'digest',
-          providerConfig: { family, modelId: 'default', apiKey }
-        },
-        providerClient
-      );
+      if (runMode === 'shruti_smaran' || runMode === 'all_3') {
+        setStatusNote(`2/3 Smaran: Structuring (${audio.posture})...`);
+        const smaran: SmaranArtifact = await runSmaran(
+          shruti,
+          {
+            tier: effectiveTier,
+            posture: audio.posture,
+            providerConfig: { family, modelId: 'default', apiKey }
+          },
+          providerClient
+        );
+        const taggedSmaran: SmaranArtifact = {
+          ...smaran,
+          title: `${audio.title} · ${family === 'local_llama' ? 'Offline' : family}`
+        };
+        nextSmarans = [taggedSmaran, ...vault.smarans];
+
+        if (runMode === 'all_3') {
+          setStatusNote('3/3 Mannan: Synthesizing...');
+          const mannan: MannanSynthesis = await runMannanSynthesis(
+            [taggedSmaran],
+            {
+              tier: effectiveTier,
+              intent: 'digest',
+              providerConfig: { family, modelId: 'default', apiKey }
+            },
+            providerClient
+          );
+          nextMannans = [mannan, ...vault.mannans];
+          setTargetMannanId(mannan.id);
+        }
+      }
 
       const next: SaarVaultState = {
         ...vault,
         shrutis: [shruti, ...vault.shrutis],
-        smarans: [smaran, ...vault.smarans],
-        mannans: [mannan, ...vault.mannans]
+        smarans: nextSmarans,
+        mannans: nextMannans
       };
-      setTargetMannanId(mannan.id);
-      await persist(next, `Done — Processed "${audio.title}" via ${shruti.engineUsed}.`);
+      const stageLabel =
+        runMode === 'shruti_only'
+          ? 'Shruti'
+          : runMode === 'shruti_smaran'
+          ? 'Shruti + Smaran'
+          : 'Shruti + Smaran + Mannan';
+      await persist(next, `Done (${stageLabel}) — "${audio.title}" via ${shruti.engineUsed}.`);
     } catch (err) {
       setStatusNote(`Processing error: ${err instanceof Error ? err.message : 'Failed'}`);
     } finally {
@@ -346,31 +472,60 @@ export const SaarApp: React.FC = () => {
   }
 
   async function runNotebookMix() {
-    const chosenAudios = vault.audios.filter((a) => selectedAudioIds.includes(a.id));
+    if (isMixing) return;
+    const chosenShrutis = vault.shrutis.filter((s) => selectedShrutiIds.includes(s.id));
     const chosenSmarans = vault.smarans.filter((s) => selectedSmaranIds.includes(s.id));
     const chosenPdfs = vault.pdfs.filter((p) => selectedPdfIds.includes(p.id));
-    if (chosenAudios.length + chosenSmarans.length + chosenPdfs.length === 0) {
-      setStatusNote('Error: Check at least one Audio, Smaran, or Document before mixing.');
+    if (chosenShrutis.length + chosenSmarans.length + chosenPdfs.length === 0) {
+      setStatusNote('Error: Check at least one Shruti, Smaran, or Document before mixing.');
       return;
     }
+
+    const isOffline = family === 'local_llama';
+    const effectiveTier: LadderTier = isOffline ? 1 : tier;
+    const apiKey = isOffline ? '' : getActiveApiKey();
+
+    if (effectiveTier === 2 && !apiKey) {
+      setActiveTab('settings');
+      setStatusNote(`Error: Enter your ${family.toUpperCase()} API key in Settings for Live AI Mannan.`);
+      return;
+    }
+
     const existing = vault.mannans.find((m) => m.id === targetMannanId);
+    setIsMixing(true);
+    try {
+      setStatusNote(
+        effectiveTier === 2
+          ? `Mannan Mixer: Synthesizing ${chosenShrutis.length} Shrutis, ${chosenSmarans.length} Smarans, ${chosenPdfs.length} Docs via ${family}...`
+          : 'Mannan Mixer: Combining sources offline...'
+      );
 
-    const mixed = mixSourcesIntoMannan({
-      tier,
-      targetMode: mixMode,
-      existingMannan: existing,
-      audios: chosenAudios,
-      smarans: chosenSmarans,
-      pdfs: chosenPdfs
-    });
+      const mixed = await runLiveNotebookMix(
+        {
+          tier: effectiveTier,
+          targetMode: mixMode,
+          existingMannan: existing,
+          audios: [],
+          shrutis: chosenShrutis,
+          smarans: chosenSmarans,
+          pdfs: chosenPdfs,
+          providerConfig: { family, modelId: 'default', apiKey }
+        },
+        providerClient
+      );
 
-    const nextMannans =
-      mixMode === 'existing' && existing
-        ? vault.mannans.map((m) => (m.id === existing.id ? mixed : m))
-        : [mixed, ...vault.mannans];
+      const nextMannans =
+        mixMode === 'existing' && existing
+          ? vault.mannans.map((m) => (m.id === existing.id ? mixed : m))
+          : [mixed, ...vault.mannans];
 
-    setTargetMannanId(mixed.id);
-    await persist({ ...vault, mannans: nextMannans }, `Updated Mannan (${mixMode}): ${mixed.title}`);
+      setTargetMannanId(mixed.id);
+      await persist({ ...vault, mannans: nextMannans }, `Updated Mannan (${mixMode}): ${mixed.title}`);
+    } catch (err) {
+      setStatusNote(`Mixer error: ${err instanceof Error ? err.message : 'Synthesis failed'}`);
+    } finally {
+      setIsMixing(false);
+    }
   }
 
   async function syncCloudHook() {
@@ -545,8 +700,24 @@ export const SaarApp: React.FC = () => {
             <section className="saar-card">
               {activeAudio ? (
                 <div>
-                  <h2 className="saar-section-title">{activeAudio.title}</h2>
+                  <div className="saar-artifact-head" style={{ marginBottom: 10 }}>
+                    <h2 className="saar-section-title" style={{ margin: 0 }}>{activeAudio.title}</h2>
+                    <button className="saar-btn saar-btn-sm" onClick={() => handleRenameAudio(activeAudio)}>
+                      Rename
+                    </button>
+                  </div>
+
                   <div className="saar-controls-row" style={{ marginBottom: 12 }}>
+                    <select
+                      className="saar-select"
+                      value={runMode}
+                      onChange={(e) => setRunMode(e.target.value as RunMode)}
+                      aria-label="Run stages"
+                    >
+                      <option value="shruti_only">Shruti only (Transcript)</option>
+                      <option value="shruti_smaran">Shruti + Smaran</option>
+                      <option value="all_3">All 3 (Shruti + Smaran + Mannan)</option>
+                    </select>
                     <button
                       className="saar-btn saar-btn-primary"
                       onClick={processSelectedAudio}
@@ -567,70 +738,135 @@ export const SaarApp: React.FC = () => {
 
                   <div className="saar-artifact">
                     <div className="saar-artifact-head">
-                      <span className="saar-artifact-label">Shruti · Transcript</span>
-                      {audioShrutis[0] && (
-                        <div className="saar-controls-row">
-                          <button
-                            className="saar-btn saar-btn-sm"
-                            onClick={() => handleCopyText('Shruti', audioShrutis[0].transcript)}
-                          >
-                            Copy
-                          </button>
-                          <button
-                            className="saar-btn saar-btn-sm"
-                            onClick={() => handleShareExport(`Shruti_${activeAudio.title}`, audioShrutis[0].transcript)}
-                          >
-                            Share .txt
-                          </button>
-                        </div>
-                      )}
+                      <span className="saar-artifact-label">Shruti · Transcripts ({audioShrutis.length})</span>
                     </div>
-                    <pre className="saar-pre">{audioShrutis[0]?.transcript || '—'}</pre>
+                    {audioShrutis.length === 0 ? (
+                      <pre className="saar-pre">—</pre>
+                    ) : (
+                      audioShrutis.map((sh) => (
+                        <div
+                          key={sh.id}
+                          style={{
+                            padding: '10px 0',
+                            borderBottom: '1px dashed var(--parchment-border)'
+                          }}
+                        >
+                          <div className="saar-artifact-head">
+                            <span className="saar-badge">{sh.engineUsed}</span>
+                            <div className="saar-controls-row">
+                              <button
+                                className="saar-btn saar-btn-sm"
+                                onClick={() => handleRunSmaranFromShruti(sh, activeAudio)}
+                                disabled={isProcessing}
+                              >
+                                + Smaran
+                              </button>
+                              <button className="saar-btn saar-btn-sm" onClick={() => handleRenameShruti(sh)}>
+                                Rename
+                              </button>
+                              <button
+                                className="saar-btn saar-btn-sm"
+                                onClick={() => handleCopyText('Shruti', sh.transcript)}
+                              >
+                                Copy
+                              </button>
+                              <button
+                                className="saar-btn saar-btn-sm"
+                                onClick={() => handleShareExport(`Shruti_${sh.engineUsed}_${activeAudio.title}`, sh.transcript)}
+                              >
+                                Share .txt
+                              </button>
+                              <button className="saar-btn saar-btn-sm" onClick={() => handleDeleteShruti(sh.id)}>
+                                ✕
+                              </button>
+                            </div>
+                          </div>
+                          <pre className="saar-pre">{sh.transcript}</pre>
+                        </div>
+                      ))
+                    )}
                   </div>
 
                   <div className="saar-artifact">
                     <div className="saar-artifact-head">
-                      <span className="saar-artifact-label">Smaran · Reflection</span>
-                      {audioSmarans[0] && (
-                        <div className="saar-controls-row">
-                          <button
-                            className="saar-btn saar-btn-sm"
-                            onClick={() => handleCopyText('Smaran', audioSmarans[0].summary)}
-                          >
-                            Copy
-                          </button>
-                          <button
-                            className="saar-btn saar-btn-sm"
-                            onClick={() => handleShareExport(`Smaran_${activeAudio.title}`, audioSmarans[0].summary)}
-                          >
-                            Share .txt
-                          </button>
-                        </div>
-                      )}
+                      <span className="saar-artifact-label">Smaran · Reflections ({audioSmarans.length})</span>
                     </div>
-                    <pre className="saar-pre">{audioSmarans[0]?.summary || '—'}</pre>
+                    {audioSmarans.length === 0 ? (
+                      <pre className="saar-pre">—</pre>
+                    ) : (
+                      audioSmarans.map((sm) => (
+                        <div
+                          key={sm.id}
+                          style={{
+                            padding: '10px 0',
+                            borderBottom: '1px dashed var(--parchment-border)'
+                          }}
+                        >
+                          <div className="saar-artifact-head">
+                            <span className="saar-badge">{sm.title}</span>
+                            <div className="saar-controls-row">
+                              <button className="saar-btn saar-btn-sm" onClick={() => handleRenameSmaran(sm)}>
+                                Rename
+                              </button>
+                              <button
+                                className="saar-btn saar-btn-sm"
+                                onClick={() => handleCopyText('Smaran', sm.summary)}
+                              >
+                                Copy
+                              </button>
+                              <button
+                                className="saar-btn saar-btn-sm"
+                                onClick={() => handleShareExport(`Smaran_${sm.title}`, sm.summary)}
+                              >
+                                Share .txt
+                              </button>
+                              <button className="saar-btn saar-btn-sm" onClick={() => handleDeleteSmaran(sm.id)}>
+                                ✕
+                              </button>
+                            </div>
+                          </div>
+                          <pre className="saar-pre">{sm.summary}</pre>
+                        </div>
+                      ))
+                    )}
                   </div>
 
-                  {audioMannans[0] && (
+                  {audioMannans.length > 0 && (
                     <div className="saar-artifact">
                       <div className="saar-artifact-head">
-                        <span className="saar-artifact-label">Mannan · Synthesis</span>
-                        <div className="saar-controls-row">
-                          <button
-                            className="saar-btn saar-btn-sm"
-                            onClick={() => handleCopyText('Mannan', audioMannans[0].bodyMarkdown)}
-                          >
-                            Copy
-                          </button>
-                          <button
-                            className="saar-btn saar-btn-sm"
-                            onClick={() => handleShareExport(audioMannans[0].title, audioMannans[0].bodyMarkdown)}
-                          >
-                            Share .txt
-                          </button>
-                        </div>
+                        <span className="saar-artifact-label">Mannan · Syntheses ({audioMannans.length})</span>
                       </div>
-                      <pre className="saar-pre">{audioMannans[0].bodyMarkdown}</pre>
+                      {audioMannans.map((mn) => (
+                        <div
+                          key={mn.id}
+                          style={{
+                            padding: '10px 0',
+                            borderBottom: '1px dashed var(--parchment-border)'
+                          }}
+                        >
+                          <div className="saar-artifact-head">
+                            <span className="saar-badge">{mn.title}</span>
+                            <div className="saar-controls-row">
+                              <button className="saar-btn saar-btn-sm" onClick={() => handleRenameMannan(mn)}>
+                                Rename
+                              </button>
+                              <button
+                                className="saar-btn saar-btn-sm"
+                                onClick={() => handleCopyText('Mannan', mn.bodyMarkdown)}
+                              >
+                                Copy
+                              </button>
+                              <button
+                                className="saar-btn saar-btn-sm"
+                                onClick={() => handleShareExport(mn.title, mn.bodyMarkdown)}
+                              >
+                                Share .txt
+                              </button>
+                            </div>
+                          </div>
+                          <pre className="saar-pre">{mn.bodyMarkdown}</pre>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -672,30 +908,34 @@ export const SaarApp: React.FC = () => {
                   ))}
                 </select>
               )}
-              <button className="saar-btn saar-btn-primary" onClick={runNotebookMix}>
-                Mix into Mannan
+              <button className="saar-btn saar-btn-primary" onClick={runNotebookMix} disabled={isMixing}>
+                {isMixing ? 'Synthesizing...' : 'Mix into Mannan'}
               </button>
             </div>
 
             <div className="saar-mixer-grid">
               <div>
-                <strong style={{ fontSize: 13 }}>Audios</strong>
-                {vault.audios.map((a) => (
-                  <label key={a.id} className="saar-check-row">
-                    <span>
-                      <input
-                        type="checkbox"
-                        checked={selectedAudioIds.includes(a.id)}
-                        onChange={(e) =>
-                          setSelectedAudioIds((prev) =>
-                            e.target.checked ? [...prev, a.id] : prev.filter((x) => x !== a.id)
-                          )
-                        }
-                      />{' '}
-                      {a.title}
-                    </span>
-                  </label>
-                ))}
+                <strong style={{ fontSize: 13 }}>Shruti Transcripts</strong>
+                {vault.shrutis.map((sh) => {
+                  const parentAudio = vault.audios.find((a) => a.id === sh.audioId);
+                  return (
+                    <label key={sh.id} className="saar-check-row">
+                      <span>
+                        <input
+                          type="checkbox"
+                          checked={selectedShrutiIds.includes(sh.id)}
+                          onChange={(e) =>
+                            setSelectedShrutiIds((prev) =>
+                              e.target.checked ? [...prev, sh.id] : prev.filter((x) => x !== sh.id)
+                            )
+                          }
+                        />{' '}
+                        {sh.engineUsed}
+                        {parentAudio ? ` (${parentAudio.title})` : ''}
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
 
               <div>
@@ -753,6 +993,9 @@ export const SaarApp: React.FC = () => {
                   <div className="saar-artifact-head">
                     <span className="saar-artifact-label">{m.title}</span>
                     <div className="saar-controls-row">
+                      <button className="saar-btn saar-btn-sm" onClick={() => handleRenameMannan(m)}>
+                        Rename
+                      </button>
                       <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Mannan', m.bodyMarkdown)}>
                         Copy
                       </button>
