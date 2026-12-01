@@ -118,6 +118,7 @@ export async function runLiveNotebookMix(
     title: 'Multi-Source Mannan Mix',
     summary: `${existingContext}${sourcePacket}`,
     keyPoints: [],
+    wikiLinks: [],
     createdAtIso: new Date().toISOString()
   };
 
