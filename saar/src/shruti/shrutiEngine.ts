@@ -1,4 +1,5 @@
 import { readAudioAsBase64 } from '../common/localStore';
+import { inferAudioMimeType } from '../ingest/mediaIngestor';
 import { AudioRecordItem, LadderTier, ModelFamily, ShrutiArtifact } from '../types/saar';
 
 export interface ShrutiRunOptions {
@@ -55,7 +56,7 @@ async function transcribeWithGemini(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini STT error ${res.status}: ${errText.slice(0, 160)}`);
+    throw new Error(`Gemini STT error ${res.status}: ${errText.slice(0, 220)}`);
   }
 
   const data = await res.json();
@@ -78,7 +79,8 @@ async function transcribeWithSarvam(
   const blob = base64ToBlob(base64, mimeType);
   const form = new FormData();
   form.append('file', blob, fileName || 'audio.wav');
-  form.append('model', 'saarika:v2.5');
+  form.append('model', 'saaras:v4');
+  form.append('mode', languageHint === 'auto' ? 'codemix' : 'transcribe');
   form.append('language_code', languageHint === 'auto' ? 'unknown' : languageHint);
 
   const res = await fetch('https://api.sarvam.ai/speech-to-text', {
@@ -91,18 +93,18 @@ async function transcribeWithSarvam(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(`Sarvam STT error ${res.status}: ${errText.slice(0, 160)}`);
+    if (res.status === 400 && errText.toLowerCase().includes('30')) {
+      throw new Error(
+        'Sarvam REST API is limited to 30 seconds per clip. Switch Provider to Google Gemini for 1+ min files (or use a <=30s clip on Sarvam).'
+      );
+    }
+    throw new Error(`Sarvam STT error ${res.status}: ${errText.slice(0, 220)}`);
   }
 
   const data = await res.json();
   return String(data?.transcript || '').trim() || '(Sarvam returned an empty transcript)';
 }
 
-/**
- * Step-laddered Shruti:
- * Tier 1: Immediate local/stubbed or user-provided transcript.
- * Tier 2: Real audio transcription via BYOK Gemini 2.5 Flash or Sarvam Saarika.
- */
 export async function runShruti(
   audio: AudioRecordItem,
   opts: ShrutiRunOptions
@@ -115,10 +117,12 @@ export async function runShruti(
       throw new Error('Could not read audio bytes from device storage. Please re-upload the file.');
     }
 
+    const safeMime = inferAudioMimeType(audio.title, audioData.mimeType);
+
     if (opts.family === 'sarvam') {
       const transcript = await transcribeWithSarvam(
         audioData.base64,
-        audioData.mimeType,
+        safeMime,
         audio.title,
         opts.apiKey.trim(),
         lang
@@ -127,17 +131,16 @@ export async function runShruti(
         id: `shr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         audioId: audio.id,
         tier: 2,
-        engineUsed: 'sarvam-saarika-v2.5',
+        engineUsed: 'sarvam-saaras-v4',
         languageHint: lang,
         transcript,
         createdAtIso: new Date().toISOString()
       };
     }
 
-    // Default Tier 2 BYOK STT: Gemini 2.5 Flash
     const transcript = await transcribeWithGemini(
       audioData.base64,
-      audioData.mimeType,
+      safeMime,
       opts.apiKey.trim(),
       lang,
       audio.posture
