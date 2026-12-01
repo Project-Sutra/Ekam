@@ -72,7 +72,7 @@ export class CommonProviderClient {
     if (req.config.family === 'sarvam') {
       const model = req.config.modelId && req.config.modelId !== 'default'
         ? req.config.modelId
-        : 'sarvam-m';
+        : 'sarvam-105b';
       const res = await fetch('https://api.sarvam.ai/v1/chat/completions', {
         method: 'POST',
         headers: {
