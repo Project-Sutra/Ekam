@@ -230,10 +230,12 @@ export async function runLiveNotebookMix(
       isMerge && input.existingMannan
         ? input.existingMannan.id
         : `man_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    tier: input.tier,
     title: defaultTitle,
     bodyMarkdown,
     sourceAudioIds,
     sourceSmaranIds,
     sourcePdfIds
+    updatedAtIso: new Date().toISOString()
   };
 }
