@@ -327,3 +327,50 @@ body {
   padding: 5px 0;
   font-size: 13px;
 }
+
+.saar-btn-record {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.saar-rec-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  background: var(--danger-soft);
+  border: 1px solid #E7B6B3;
+  margin-bottom: 12px;
+}
+
+.saar-rec-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--danger);
+}
+
+.saar-rec-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: saarPulse 1.2s ease-in-out infinite;
+}
+
+.saar-rec-dot.paused {
+  animation: none;
+  opacity: 0.45;
+}
+
+@keyframes saarPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.85); }
+}

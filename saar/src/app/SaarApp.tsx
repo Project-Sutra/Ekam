@@ -15,6 +15,13 @@ import {
 } from '../common/localStore';
 import { CommonProviderClient } from '../common/providerClient';
 import { ingestPdfOrTextFile, ingestUploadedAudioFile } from '../ingest/mediaIngestor';
+import {
+  cancelInAppRecording,
+  pauseInAppRecording,
+  resumeInAppRecording,
+  startInAppRecording,
+  stopAndSaveInAppRecording
+} from '../ingest/voiceRecorder';
 import { MockKshanaClipSource } from '../kshana/mockClips';
 import { runMannanSynthesis } from '../mannan/mannanEngine';
 import { mixSourcesIntoMannan } from '../mannan/notebookMixer';
@@ -46,6 +53,8 @@ export const SaarApp: React.FC = () => {
   const [showPlayer, setShowPlayer] = useState<boolean>(false);
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
+  const [recSeconds, setRecSeconds] = useState<number>(0);
   const [tier, setTier] = useState<LadderTier>(2);
   const [posture, setPosture] = useState<PostureMode>('swayam');
   const [family, setFamily] = useState<ModelFamily>('sarvam');
@@ -72,6 +81,69 @@ export const SaarApp: React.FC = () => {
     setShowPlayer(false);
     setPlaybackUrl(null);
   }, [selectedAudioId]);
+
+  useEffect(() => {
+    if (recState !== 'recording') return;
+    const timer = window.setInterval(() => {
+      setRecSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [recState]);
+
+  function formatTimer(totalSec: number): string {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  async function handleStartRecording() {
+    try {
+      await startInAppRecording();
+      setRecSeconds(0);
+      setRecState('recording');
+      setStatusNote(`Recording (${posture})...`);
+    } catch (err) {
+      setStatusNote(`Mic error: ${err instanceof Error ? err.message : 'Unable to start recording'}`);
+    }
+  }
+
+  async function handlePauseResumeRecording() {
+    try {
+      if (recState === 'recording') {
+        await pauseInAppRecording();
+        setRecState('paused');
+        setStatusNote('Recording paused.');
+      } else if (recState === 'paused') {
+        await resumeInAppRecording();
+        setRecState('recording');
+        setStatusNote(`Recording (${posture})...`);
+      }
+    } catch (err) {
+      setStatusNote(`Mic error: ${err instanceof Error ? err.message : 'Pause/resume failed'}`);
+    }
+  }
+
+  async function handleStopAndSaveRecording() {
+    try {
+      setStatusNote('Saving recording...');
+      const item = await stopAndSaveInAppRecording(posture);
+      setRecState('idle');
+      setRecSeconds(0);
+      const next: SaarVaultState = { ...vault, audios: [item, ...vault.audios] };
+      setSelectedAudioId(item.id);
+      await persist(next, `Saved recording "${item.title}" — ready to process.`);
+    } catch (err) {
+      setRecState('idle');
+      setStatusNote(`Recording error: ${err instanceof Error ? err.message : 'Failed to save recording'}`);
+    }
+  }
+
+  async function handleCancelRecording() {
+    await cancelInAppRecording();
+    setRecState('idle');
+    setRecSeconds(0);
+    setStatusNote('Recording cancelled.');
+  }
 
   function getActiveApiKey(): string {
     if (family === 'sarvam') return keys.sarvamApiKey.trim();
@@ -352,7 +424,34 @@ export const SaarApp: React.FC = () => {
       {activeTab === 'vault' && (
         <>
           <section className="saar-card">
+            {recState !== 'idle' && (
+              <div className="saar-rec-bar">
+                <div className="saar-rec-indicator">
+                  <span className={`saar-rec-dot ${recState === 'paused' ? 'paused' : ''}`} />
+                  <span>
+                    {recState === 'paused' ? 'Paused' : 'Recording'} ({posture}) · {formatTimer(recSeconds)}
+                  </span>
+                </div>
+                <div className="saar-controls-row">
+                  <button className="saar-btn saar-btn-sm" onClick={handlePauseResumeRecording}>
+                    {recState === 'paused' ? 'Resume' : 'Pause'}
+                  </button>
+                  <button className="saar-btn saar-btn-primary saar-btn-sm" onClick={handleStopAndSaveRecording}>
+                    Stop &amp; Save
+                  </button>
+                  <button className="saar-btn saar-btn-sm" onClick={handleCancelRecording}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="saar-controls-row">
+              {recState === 'idle' && (
+                <button className="saar-btn saar-btn-record" onClick={handleStartRecording}>
+                  ● Record
+                </button>
+              )}
               <label className="saar-upload-label">
                 + Upload Audio
                 <input type="file" accept="audio/*" onChange={onAudioUpload} />
