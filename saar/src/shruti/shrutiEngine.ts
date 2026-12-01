@@ -111,7 +111,11 @@ async function transcribeWithSarvam(
     }
     const chunkName = chunks.length > 1 ? `chunk_${i + 1}.wav` : fileName || 'audio.wav';
     const text = await transcribeSingleSarvamChunk(chunks[i], chunkName, apiKey, languageHint);
-    if (text) parts.push(text);
+    if (text) {
+      parts.push(text);
+      const preview = text.length > 72 ? `…${text.slice(-72)}` : text;
+      onProgress?.(`LIVE [${i + 1}/${chunks.length}]: "${preview}"`);
+    }
   }
 
   return {
