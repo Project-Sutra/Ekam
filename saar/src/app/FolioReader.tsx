@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormFactor } from './useFormFactor';
 
 export type FolioSheet = 'shruti' | 'smaran' | 'mannan';
@@ -26,23 +26,67 @@ const SHEET_ORDER: { id: FolioSheet; code: string; label: string }[] = [
   { id: 'mannan', code: '03', label: 'MANNAN' }
 ];
 
+/**
+ * Splits even single-paragraph transcripts cleanly into folio pages
+ * at paragraph, sentence, or word boundaries so page-flip always works.
+ */
 function paginateText(text: string, charsPerPage: number): string[] {
   const cleaned = text.trim();
   if (!cleaned) return [''];
-  const paragraphs = cleaned.split(/\n{2,}/);
+  if (cleaned.length <= charsPerPage) return [cleaned];
+
+  const blocks = cleaned.split(/\n+/).map((b) => b.trim()).filter(Boolean);
   const pages: string[] = [];
   let current = '';
 
-  for (const para of paragraphs) {
-    if (current.length + para.length + 2 > charsPerPage && current.length > 0) {
+  const flush = () => {
+    if (current.trim()) {
       pages.push(current.trim());
-      current = para;
+      current = '';
+    }
+  };
+
+  const appendUnit = (unit: string, sep: string) => {
+    if (!current) {
+      current = unit;
+      return;
+    }
+    if (current.length + sep.length + unit.length <= charsPerPage) {
+      current += sep + unit;
     } else {
-      current = current ? `${current}\n\n${para}` : para;
+      flush();
+      current = unit;
+    }
+  };
+
+  for (const block of blocks) {
+    if (block.length <= charsPerPage) {
+      appendUnit(block, '\n\n');
+      continue;
+    }
+
+    // Break oversized paragraph by sentences first
+    const sentences = block.split(/(?<=[.!?।])\s+/);
+    for (const sentence of sentences) {
+      if (sentence.length <= charsPerPage) {
+        appendUnit(sentence, current.endsWith('\n') ? '' : ' ');
+        continue;
+      }
+
+      // Break oversized sentence by words
+      const words = sentence.split(/\s+/);
+      for (const word of words) {
+        appendUnit(word, ' ');
+      }
+    }
+    // Keep paragraph separation for next block
+    if (current.length > charsPerPage * 0.78) {
+      flush();
     }
   }
-  if (current.trim()) pages.push(current.trim());
-  return pages;
+
+  flush();
+  return pages.length > 0 ? pages : [''];
 }
 
 export const FolioReader: React.FC<FolioReaderProps> = ({
@@ -56,6 +100,9 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
   const [readingMode, setReadingMode] = useState<ReadingMode>('folio');
   const [pageIndex, setPageIndex] = useState(0);
   const [selectedRunIdx, setSelectedRunIdx] = useState(0);
+  const [flipKey, setFlipKey] = useState(0);
+  const touchStartX = useRef<number | null>(null);
+  const touchStartY = useRef<number | null>(null);
 
   const runs =
     activeSheet === 'shruti'
@@ -72,9 +119,12 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
   const activeRun = runs[Math.min(selectedRunIdx, Math.max(0, runs.length - 1))];
   const sheetText = activeRun?.text || '';
 
+  // Tuned page budget so long transcripts break into readable pages on both Fold & Pocket
+  const charsPerPage = formFactor === 'console' ? 900 : 580;
+
   const pages = useMemo(
-    () => paginateText(sheetText, formFactor === 'console' ? 1450 : 950),
-    [sheetText, formFactor]
+    () => paginateText(sheetText, charsPerPage),
+    [sheetText, charsPerPage]
   );
 
   const safePage = Math.min(pageIndex, Math.max(0, pages.length - 1));
@@ -84,6 +134,41 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
     onChangeSheet(sheet);
     setSelectedRunIdx(0);
     setPageIndex(0);
+    setFlipKey((k) => k + 1);
+  };
+
+  const goToPage = (nextPage: number) => {
+    const clamped = Math.max(0, Math.min(pages.length - 1, nextPage));
+    if (clamped !== safePage) {
+      setPageIndex(clamped);
+      setFlipKey((k) => k + 1);
+    }
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (readingMode !== 'folio' || pages.length <= 1) return;
+    const t = e.touches[0];
+    touchStartX.current = t.clientX;
+    touchStartY.current = t.clientY;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (readingMode !== 'folio' || pages.length <= 1) return;
+    if (touchStartX.current === null || touchStartY.current === null) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - touchStartX.current;
+    const dy = t.clientY - touchStartY.current;
+    touchStartX.current = null;
+    touchStartY.current = null;
+
+    // Horizontal swipe threshold (ignore vertical scrolling)
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      if (dx < 0) {
+        goToPage(safePage + 1);
+      } else {
+        goToPage(safePage - 1);
+      }
+    }
   };
 
   return (
@@ -138,6 +223,7 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
                 onClick={() => {
                   setSelectedRunIdx(idx);
                   setPageIndex(0);
+                  setFlipKey((k) => k + 1);
                 }}
               >
                 {r.label}
@@ -152,6 +238,8 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
         className={`saar-folio-page ${
           readingMode === 'scroll' ? 'is-scroll' : 'is-paged'
         }`}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
       >
         {!activeRun ? (
           <p className="saar-folio-empty">
@@ -164,7 +252,9 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
         ) : readingMode === 'scroll' ? (
           <div className="saar-folio-body">{sheetText}</div>
         ) : (
-          <div className="saar-folio-body">{pages[safePage]}</div>
+          <div key={`${activeSheet}-${selectedRunIdx}-${safePage}-${flipKey}`} className="saar-folio-body saar-page-turn">
+            {pages[safePage]}
+          </div>
         )}
       </div>
 
@@ -191,15 +281,16 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
           </button>
         </div>
 
-        {readingMode === 'folio' && pages.length > 1 && (
+        {readingMode === 'folio' && activeRun && (
           <div className="saar-folio-nav-group">
             <button
               type="button"
               className="saar-step-btn"
               disabled={safePage === 0}
-              onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+              onClick={() => goToPage(safePage - 1)}
+              aria-label="Previous page"
             >
-              ‹
+              ‹ Prev
             </button>
             <span className="saar-folio-meta">
               PAGE {safePage + 1} / {pages.length}
@@ -208,9 +299,10 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
               type="button"
               className="saar-step-btn"
               disabled={safePage >= pages.length - 1}
-              onClick={() => setPageIndex((p) => Math.min(pages.length - 1, p + 1))}
+              onClick={() => goToPage(safePage + 1)}
+              aria-label="Next page"
             >
-              ›
+              Next ›
             </button>
           </div>
         )}
