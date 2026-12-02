@@ -9,6 +9,7 @@ export interface FolioRunItem {
   label: string;
   text: string;
   actions?: React.ReactNode;
+  speakerRoster?: React.ReactNode;
 }
 
 interface FolioReaderProps {
@@ -26,10 +27,6 @@ const SHEET_ORDER: { id: FolioSheet; code: string; label: string }[] = [
   { id: 'mannan', code: '03', label: 'MANNAN' }
 ];
 
-/**
- * Splits even single-paragraph transcripts cleanly into folio pages
- * at paragraph, sentence, or word boundaries so page-flip always works.
- */
 function paginateText(text: string, charsPerPage: number): string[] {
   const cleaned = text.trim();
   if (!cleaned) return [''];
@@ -65,7 +62,6 @@ function paginateText(text: string, charsPerPage: number): string[] {
       continue;
     }
 
-    // Break oversized paragraph by sentences first
     const sentences = block.split(/(?<=[.!?।])\s+/);
     for (const sentence of sentences) {
       if (sentence.length <= charsPerPage) {
@@ -73,13 +69,11 @@ function paginateText(text: string, charsPerPage: number): string[] {
         continue;
       }
 
-      // Break oversized sentence by words
       const words = sentence.split(/\s+/);
       for (const word of words) {
         appendUnit(word, ' ');
       }
     }
-    // Keep paragraph separation for next block
     if (current.length > charsPerPage * 0.78) {
       flush();
     }
@@ -119,7 +113,6 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
   const activeRun = runs[Math.min(selectedRunIdx, Math.max(0, runs.length - 1))];
   const sheetText = activeRun?.text || '';
 
-  // Tuned page budget so long transcripts break into readable pages on both Fold & Pocket
   const charsPerPage = formFactor === 'console' ? 900 : 580;
 
   const pages = useMemo(
@@ -161,7 +154,6 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
     touchStartX.current = null;
     touchStartY.current = null;
 
-    // Horizontal swipe threshold (ignore vertical scrolling)
     if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.3) {
       if (dx < 0) {
         goToPage(safePage + 1);
@@ -233,6 +225,8 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
           {activeRun.actions && <div className="saar-run-actions">{activeRun.actions}</div>}
         </div>
       )}
+
+      {activeRun?.speakerRoster}
 
       <div
         className={`saar-folio-page ${

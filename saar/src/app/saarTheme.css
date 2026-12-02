@@ -1012,3 +1012,45 @@ html, body {
     transform: translateX(0);
   }
 }
+
+/* === v13 AUDIO PACK: Samwad Speaker Roster Bar === */
+.saar-speaker-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 12px;
+  border-bottom: 1px dashed var(--paper-border);
+  background: rgba(250, 248, 243, 0.75);
+}
+
+.saar-speaker-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin-right: 2px;
+}
+
+.saar-speaker-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #C8C0B0;
+  background: var(--paper-bg);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.saar-speaker-chip.is-named {
+  border-color: var(--terracotta);
+  color: var(--terracotta-deep);
+  background: #FDF5F2;
+}

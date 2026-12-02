@@ -33,7 +33,8 @@ import {
 import { MockKshanaClipSource } from '../kshana/mockClips';
 import { runMannanSynthesis } from '../mannan/mannanEngine';
 import { runLiveNotebookMix } from '../mannan/notebookMixer';
-import { runShruti } from '../shruti/shrutiEngine';
+import { DiarizedShrutiArtifact, runShruti, WhisperModelSize } from '../shruti/shrutiEngine';
+import { applySpeakerMap, extractSpeakersFromTranscript } from '../shruti/speakerUtils';
 import { runSmaran } from '../smaran/smaranEngine';
 import {
   AudioRecordItem,
@@ -88,6 +89,8 @@ export const SaarApp: React.FC = () => {
   const [posture, setPosture] = useState<PostureMode>('swayam');
   const [family, setFamily] = useState<ModelFamily>('sarvam');
   const [languageHint, setLanguageHint] = useState<string>('auto');
+  const [whisperModel, setWhisperModel] = useState<WhisperModelSize>('base');
+  const [vyakhyaDiarize, setVyakhyaDiarize] = useState<boolean>(false);
   const [mixMode, setMixMode] = useState<'new' | 'existing'>('new');
   const [targetMannanId, setTargetMannanId] = useState<string>('');
   const [runMode, setRunMode] = useState<RunMode>('shruti_only');
@@ -393,6 +396,37 @@ export const SaarApp: React.FC = () => {
     await persist(next, `RENAMED MANNAN TO "${nextTitle.trim()}".`);
   }
 
+  function resolveShrutiTranscript(sh: ShrutiArtifact): string {
+    const map = (sh as DiarizedShrutiArtifact).speakerMap;
+    return applySpeakerMap(sh.transcript, map);
+  }
+
+  async function handleRenameSpeaker(shruti: ShrutiArtifact, rawSpeaker: string) {
+    const currentMap = { ...((shruti as DiarizedShrutiArtifact).speakerMap || {}) };
+    const existingName = currentMap[rawSpeaker] || '';
+    const nextName = window.prompt(
+      `Assign name for ${rawSpeaker} (leave blank to reset):`,
+      existingName
+    );
+    if (nextName === null) return;
+    const trimmed = nextName.trim();
+    if (trimmed) {
+      currentMap[rawSpeaker] = trimmed;
+    } else {
+      delete currentMap[rawSpeaker];
+    }
+    const next: SaarVaultState = {
+      ...vault,
+      shrutis: vault.shrutis.map((s) =>
+        s.id === shruti.id ? ({ ...s, speakerMap: currentMap } as DiarizedShrutiArtifact) : s
+      )
+    };
+    await persist(
+      next,
+      trimmed ? `MAPPED ${rawSpeaker.toUpperCase()} → ${trimmed.toUpperCase()}.` : `RESET ${rawSpeaker.toUpperCase()}.`
+    );
+  }
+
   async function handleRunSmaranFromShruti(shruti: ShrutiArtifact, audio: AudioRecordItem) {
     setOpenMenuId(null);
     if (isProcessing) return;
@@ -409,8 +443,12 @@ export const SaarApp: React.FC = () => {
     setIsProcessing(true);
     try {
       setStatusNote(`SMARAN: Structuring from ${shruti.engineUsed}...`);
+      const resolvedShruti: ShrutiArtifact = {
+        ...shruti,
+        transcript: resolveShrutiTranscript(shruti)
+      };
       const smaran: SmaranArtifact = await runSmaran(
-        shruti,
+        resolvedShruti,
         {
           tier: effectiveTier,
           posture: audio.posture,
@@ -503,11 +541,15 @@ export const SaarApp: React.FC = () => {
 
     setIsProcessing(true);
     try {
+      const enableDiarization =
+        audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
       const shruti: ShrutiArtifact = await runShruti(audio, {
         tier: effectiveTier,
         family,
         apiKey,
         languageHint,
+        whisperModel,
+        enableDiarization,
         onProgress: (msg) => setStatusNote(msg)
       });
 
@@ -564,7 +606,9 @@ export const SaarApp: React.FC = () => {
 
   async function runNotebookMix() {
     if (isMixing) return;
-    const chosenShrutis = vault.shrutis.filter((s) => selectedShrutiIds.includes(s.id));
+    const chosenShrutis = vault.shrutis
+      .filter((s) => selectedShrutiIds.includes(s.id))
+      .map((s) => ({ ...s, transcript: resolveShrutiTranscript(s) }));
     const chosenSmarans = vault.smarans.filter((s) => selectedSmaranIds.includes(s.id));
     const chosenPdfs = vault.pdfs.filter((p) => selectedPdfIds.includes(p.id));
 
@@ -673,13 +717,37 @@ export const SaarApp: React.FC = () => {
     ? audioShrutis.map((sh) => {
         const expKey = `exp_sh_${sh.id}`;
         const moreKey = `more_sh_${sh.id}`;
+        const resolvedText = resolveShrutiTranscript(sh);
+        const speakers = extractSpeakersFromTranscript(sh.transcript);
+        const speakerMap = (sh as DiarizedShrutiArtifact).speakerMap || {};
         return {
           id: sh.id,
           label: sh.engineUsed,
-          text: sh.transcript,
+          text: resolvedText,
+          speakerRoster:
+            speakers.length > 0 ? (
+              <div className="saar-speaker-bar" aria-label="Samwad Speakers">
+                <span className="saar-speaker-label">Speakers:</span>
+                {speakers.map((sp) => {
+                  const mapped = speakerMap[sp]?.trim();
+                  return (
+                    <button
+                      key={sp}
+                      type="button"
+                      className={`saar-speaker-chip ${mapped ? 'is-named' : ''}`}
+                      onClick={() => handleRenameSpeaker(sh, sp)}
+                      title={`Tap to assign a name to ${sp}`}
+                    >
+                      <span>{mapped ? `${mapped} (${sp})` : sp}</span>
+                      <span>✎</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : undefined,
           actions: (
             <>
-              <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Shruti', sh.transcript)}>
+              <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Shruti', resolvedText)}>
                 Copy
               </button>
               <div className="saar-menu-wrap">
@@ -692,7 +760,7 @@ export const SaarApp: React.FC = () => {
                 >
                   Export ▾
                 </button>
-                {renderExportMenu(expKey, `Shruti_${sh.engineUsed}_${activeAudio.title}`, sh.transcript, 'shruti')}
+                {renderExportMenu(expKey, `Shruti_${sh.engineUsed}_${activeAudio.title}`, resolvedText, 'shruti')}
               </div>
               <div className="saar-menu-wrap">
                 <button
@@ -1057,6 +1125,38 @@ export const SaarApp: React.FC = () => {
                   </select>
                 </label>
               </div>
+
+              {(family === 'local_llama' || posture === 'vyakhya') && (
+                <div className="saar-meta-strip" style={{ paddingTop: 4 }}>
+                  {family === 'local_llama' && (
+                    <label>
+                      WHISPER:{' '}
+                      <select
+                        className="saar-inline-select"
+                        value={whisperModel}
+                        onChange={(e) => setWhisperModel(e.target.value as WhisperModelSize)}
+                      >
+                        <option value="base">Base (Fast)</option>
+                        <option value="small">Small (Hinglish)</option>
+                      </select>
+                    </label>
+                  )}
+
+                  {posture === 'vyakhya' && (
+                    <label>
+                      SPEAKERS:{' '}
+                      <select
+                        className="saar-inline-select"
+                        value={vyakhyaDiarize ? 'on' : 'off'}
+                        onChange={(e) => setVyakhyaDiarize(e.target.value === 'on')}
+                      >
+                        <option value="off">Single</option>
+                        <option value="on">Multi-Speaker</option>
+                      </select>
+                    </label>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Tape Archive */}
