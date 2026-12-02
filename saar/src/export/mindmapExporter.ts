@@ -63,6 +63,20 @@ export function buildMindmapTree(
     }
   }
 
+  // Fallback for unstructured single-block transcripts: split sentences into child nodes
+  if (root.children.length === 0 && root.note) {
+    const sentences = root.note
+      .split(/(?<=[.!?।])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (sentences.length > 1) {
+      delete root.note;
+      for (const s of sentences) {
+        root.children.push({ id: nextId(), label: s, children: [] });
+      }
+    }
+  }
+
   root.children.forEach((child, idx) => {
     child.side = idx % 2 === 0 ? 'right' : 'left';
   });
@@ -145,8 +159,109 @@ export function exportSutramandalJson(doc: SutramandalExportDoc): string {
   return JSON.stringify(doc, null, 2);
 }
 
-export function triggerTextDownload(filename: string, content: string, mimeType: string): void {
-  const safeName = filename.replace(/[^a-zA-Z0-9._-]+/g, '_');
+interface CapacitorRuntime {
+  isNativePlatform?: () => boolean;
+  Plugins?: {
+    Filesystem?: {
+      writeFile: (opts: {
+        path: string;
+        data: string;
+        directory: string;
+        encoding?: string;
+        recursive?: boolean;
+      }) => Promise<{ uri?: string }>;
+      getUri: (opts: { path: string; directory: string }) => Promise<{ uri: string }>;
+    };
+    Share?: {
+      share: (opts: {
+        title?: string;
+        text?: string;
+        url?: string;
+        files?: string[];
+        dialogTitle?: string;
+      }) => Promise<unknown>;
+    };
+  };
+}
+
+/**
+ * Saves and shares a mindmap file cleanly on Android Capacitor WebView
+ * (using native Filesystem + Share plugins when available, falling back to Documents
+ * or standard browser download on desktop/PWA).
+ */
+export async function saveAndShareMindmapFile(
+  filename: string,
+  content: string,
+  mimeType: string
+): Promise<string> {
+  const safeName = filename
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '') || 'saar_mindmap.mm';
+
+  const cap = (window as unknown as { Capacitor?: CapacitorRuntime }).Capacitor;
+  const isNative = Boolean(cap?.isNativePlatform?.());
+  const Filesystem = cap?.Plugins?.Filesystem;
+  const Share = cap?.Plugins?.Share;
+
+  if (isNative && Filesystem) {
+    // 1. Write to Cache and trigger native Android Share / Save sheet
+    if (Share?.share) {
+      try {
+        await Filesystem.writeFile({
+          path: safeName,
+          data: content,
+          directory: 'CACHE',
+          encoding: 'utf8'
+        });
+        const { uri } = await Filesystem.getUri({
+          path: safeName,
+          directory: 'CACHE'
+        });
+        await Share.share({
+          title: safeName,
+          url: uri,
+          files: [uri],
+          dialogTitle: `Export ${safeName}`
+        });
+        return `EXPORTED ${safeName}`;
+      } catch (shareErr) {
+        // If user cancelled share sheet, don't treat as fatal; otherwise fall through to Documents save
+        const msg = shareErr instanceof Error ? shareErr.message.toLowerCase() : '';
+        if (msg.includes('cancel')) {
+          return `EXPORT CANCELLED (${safeName})`;
+        }
+      }
+    }
+
+    // 2. Fallback on Android: save directly to Documents/Saar/
+    try {
+      await Filesystem.writeFile({
+        path: `Saar/${safeName}`,
+        data: content,
+        directory: 'DOCUMENTS',
+        encoding: 'utf8',
+        recursive: true
+      });
+      return `SAVED TO DOCUMENTS/SAAR/${safeName}`;
+    } catch {
+      // Fall through to Web Share / Blob fallback
+    }
+  }
+
+  // 3. Web Share API with File (supported on modern mobile Chrome / Android WebView)
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      const file = new File([content], safeName, { type: mimeType });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ title: safeName, files: [file] });
+        return `SHARED ${safeName}`;
+      }
+    } catch {
+      // Fall through to anchor download
+    }
+  }
+
+  // 4. Desktop / Browser Blob Download
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -155,5 +270,6 @@ export function triggerTextDownload(filename: string, content: string, mimeType:
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return `DOWNLOADED ${safeName}`;
 }
