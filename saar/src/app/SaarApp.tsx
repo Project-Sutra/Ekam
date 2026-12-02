@@ -2241,7 +2241,7 @@ export const SaarApp: React.FC = () => {
                 onChange={(e) =>
                   setEcosystemCfg({ ...ecosystemCfg, sutramandalUrl: e.target.value })
                 }
-                placeholder="https://sutramandal.netlify.app"
+                placeholder="https://project-sutra.github.io/Ekam"
               />
             </label>
 
