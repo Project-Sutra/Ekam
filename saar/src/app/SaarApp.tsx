@@ -626,7 +626,7 @@ export const SaarApp: React.FC = () => {
 
     const item = await ingestUploadedAudioFile(file, {
       posture: resolvedPosture,
-      sourceKind: kshanClipId ? 'kshana_sync' : 'upload'
+      sourceKind: 'upload'
     });
     if (kshanClipId) {
       item.id = `aud_${kshanClipId}_${Date.now()}`;
