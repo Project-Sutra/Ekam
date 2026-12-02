@@ -1377,3 +1377,51 @@ html, body {
   font-family: var(--font-sans);
   font-size: 13.5px;
 }
+
+/* === v15 FINAL PACK: Per-Stage Model Catalog, iOS PWA Banner & Ecosystem Sync === */
+.saar-stage-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.saar-stage-card {
+  background: var(--chassis-bg);
+  border: 1px solid var(--deck-border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.saar-stage-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.saar-stage-controls {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+}
+
+@media (min-width: 540px) {
+  .saar-stage-controls {
+    grid-template-columns: 130px 1fr;
+  }
+}
+
+.saar-ios-banner {
+  background: #FDF8EE;
+  border: 1px solid rgba(217, 155, 38, 0.45);
+  border-radius: 9px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+}

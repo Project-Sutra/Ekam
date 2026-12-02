@@ -47,7 +47,6 @@ import { runMannanSynthesis } from '../mannan/mannanEngine';
 import { runLiveNotebookMix } from '../mannan/notebookMixer';
 import { DiarizedShrutiArtifact, runShruti, WhisperModelSize } from '../shruti/shrutiEngine';
 import { applySpeakerMap, extractSpeakersFromTranscript } from '../shruti/speakerUtils';
-import { runSmaran } from '../smaran/smaranEngine';
 import {
   AudioRecordItem,
   LadderTier,
@@ -59,6 +58,35 @@ import {
   ShrutiArtifact,
   SmaranArtifact
 } from '../types/saar';
+import {
+  backupVaultToGoogleDrive,
+  buildVaultBackupJson,
+  EcosystemSyncConfig,
+  handoffToSutramandal,
+  loadEcosystemSyncConfig,
+  mergeVaultBackupJson,
+  restoreVaultFromGoogleDrive,
+  saveEcosystemSyncConfig
+} from '../common/ecosystemSync';
+import {
+  DEFAULT_PER_STAGE_CONFIG,
+  loadPerStageModelConfig,
+  MODEL_CATALOG,
+  PerStageModelConfig,
+  resolveStageExecution,
+  runSmaranResilient,
+  savePerStageModelConfig
+} from '../common/modelCatalog';
+import {
+  detectPwaEnvironment,
+  registerSaarPwaServiceWorker,
+  unlockIosWebAudio
+} from '../ingest/iosAudioHelper';
+import {
+  loadCustomLogoUrl,
+  SaarLogoMark,
+  saveCustomLogoUrl
+} from './SaarLogoMark';
 import { FolioReader, FolioRunItem, FolioSheet } from './FolioReader';
 import { KshanSyncSheet } from './KshanSyncSheet';
 import { useFormFactor } from './useFormFactor';
@@ -106,6 +134,15 @@ export const SaarApp: React.FC = () => {
   const [kshanManifest, setKshanManifest] = useState<KshanManifest | null>(null);
   const [isKshanSyncOpen, setIsKshanSyncOpen] = useState<boolean>(false);
   const [pushedManifest, setPushedManifest] = useState<KshanManifest | null>(null);
+  const [stageModels, setStageModels] = useState<PerStageModelConfig>(() =>
+    loadPerStageModelConfig()
+  );
+  const [ecosystemCfg, setEcosystemCfg] = useState<EcosystemSyncConfig>(() =>
+    loadEcosystemSyncConfig()
+  );
+  const [customLogoUrl, setCustomLogoUrl] = useState<string>(() => loadCustomLogoUrl());
+  const [isDriveSyncing, setIsDriveSyncing] = useState<boolean>(false);
+  const pwaEnv = detectPwaEnvironment();
 
   const [selectedAudioId, setSelectedAudioId] = useState<string>('');
   const [showPlayer, setShowPlayer] = useState<boolean>(false);
@@ -142,6 +179,8 @@ export const SaarApp: React.FC = () => {
     loadByokKeys().then((loadedKeys) => {
       setKeys(loadedKeys);
     });
+    // Register offline PWA service worker on web/iOS Safari
+    registerSaarPwaServiceWorker();
     // Zero-config background Kshan probe on startup
     probeKshanDevice(false).then((m) => setKshanManifest(m));
   }, []);
@@ -198,6 +237,7 @@ export const SaarApp: React.FC = () => {
 
   async function handleStartRecording() {
     try {
+      await unlockIosWebAudio();
       await startInAppRecording();
       setRecSeconds(0);
       setRecState('recording');
@@ -278,6 +318,9 @@ export const SaarApp: React.FC = () => {
 
   async function handleSaveKeys() {
     await saveByokKeys(keys);
+    savePerStageModelConfig(stageModels);
+    saveEcosystemSyncConfig(ecosystemCfg);
+    saveCustomLogoUrl(customLogoUrl);
     const savedCap = saveVaultCapMb(vaultCapMb);
     setVaultCapMb(savedCap);
     setStatusNote(`SETTINGS SAVED (VAULT CAP: ${savedCap} MB).`);
@@ -539,13 +582,11 @@ export const SaarApp: React.FC = () => {
   async function handleRunSmaranFromShruti(shruti: ShrutiArtifact, audio: AudioRecordItem) {
     setOpenMenuId(null);
     if (isProcessing) return;
-    const isOfflineWhisper = family === 'local_llama';
-    const effectiveTier: LadderTier = isOfflineWhisper ? 1 : tier;
-    const apiKey = isOfflineWhisper ? '' : getActiveApiKey();
+    const smaranExec = resolveStageExecution('smaran', family, tier, keys, stageModels);
 
-    if (effectiveTier === 2 && !apiKey) {
+    if (smaranExec.tier === 2 && !smaranExec.apiKey && !keys.googleApiKey.trim()) {
       setActiveTab('settings');
-      setStatusNote(`Error: Enter your ${family.toUpperCase()} API key in Keys.`);
+      setStatusNote(`Error: Enter your ${smaranExec.family.toUpperCase()} API key in Keys.`);
       return;
     }
 
@@ -556,18 +597,21 @@ export const SaarApp: React.FC = () => {
         ...shruti,
         transcript: resolveShrutiTranscript(shruti)
       };
-      const smaran: SmaranArtifact = await runSmaran(
+      const smaran: SmaranArtifact = await runSmaranResilient(
         resolvedShruti,
         {
-          tier: effectiveTier,
+          tier: smaranExec.tier,
           posture: audio.posture,
-          providerConfig: { family, modelId: 'default', apiKey }
+          family: smaranExec.family,
+          modelId: smaranExec.modelId,
+          apiKey: smaranExec.apiKey,
+          keys
         },
         providerClient
       );
       const taggedSmaran: SmaranArtifact = {
         ...smaran,
-        title: `${audio.title} · ${family === 'local_llama' ? 'Offline' : family}`
+        title: `${audio.title} · ${smaranExec.family === 'local_llama' ? 'Offline' : smaranExec.family}`
       };
       const next: SaarVaultState = {
         ...vault,
@@ -679,13 +723,13 @@ export const SaarApp: React.FC = () => {
     const audio = vault.audios.find((a) => a.id === selectedAudioId);
     if (!audio || isProcessing) return;
 
-    const isOfflineWhisper = family === 'local_llama';
-    const effectiveTier: LadderTier = isOfflineWhisper ? 1 : tier;
-    const apiKey = isOfflineWhisper ? '' : getActiveApiKey();
+    const shrutiExec = resolveStageExecution('shruti', family, tier, keys, stageModels);
+    const smaranExec = resolveStageExecution('smaran', family, tier, keys, stageModels);
+    const mannanExec = resolveStageExecution('mannan', family, tier, keys, stageModels);
 
-    if (effectiveTier === 2 && !apiKey) {
+    if (shrutiExec.tier === 2 && !shrutiExec.apiKey) {
       setActiveTab('settings');
-      setStatusNote(`Error: Enter your ${family.toUpperCase()} API key in Keys.`);
+      setStatusNote(`Error: Enter your ${shrutiExec.family.toUpperCase()} API key in Keys.`);
       return;
     }
 
@@ -694,12 +738,15 @@ export const SaarApp: React.FC = () => {
       const enableDiarization =
         audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
 
+      const effectiveWhisperSize: WhisperModelSize =
+        shrutiExec.modelId === 'whisper-small' ? 'small' : whisperModel;
+
       const shruti: ShrutiArtifact = await runShruti(audio, {
-        tier: effectiveTier,
-        family,
-        apiKey,
+        tier: shrutiExec.tier,
+        family: shrutiExec.family,
+        apiKey: shrutiExec.apiKey,
         languageHint,
-        whisperModel,
+        whisperModel: effectiveWhisperSize,
         enableDiarization,
         onProgress: (msg) => setStatusNote(msg)
       });
@@ -709,18 +756,21 @@ export const SaarApp: React.FC = () => {
 
       if (runMode === 'shruti_smaran' || runMode === 'all_3') {
         setStatusNote(`SMARAN: Structuring reflection (${audio.posture.toUpperCase()})...`);
-        const smaran: SmaranArtifact = await runSmaran(
+        const smaran: SmaranArtifact = await runSmaranResilient(
           shruti,
           {
-            tier: effectiveTier,
+            tier: smaranExec.tier,
             posture: audio.posture,
-            providerConfig: { family, modelId: 'default', apiKey }
+            family: smaranExec.family,
+            modelId: smaranExec.modelId,
+            apiKey: smaranExec.apiKey,
+            keys
           },
           providerClient
         );
         const taggedSmaran: SmaranArtifact = {
           ...smaran,
-          title: `${audio.title} · ${family === 'local_llama' ? 'Offline' : family}`
+          title: `${audio.title} · ${smaranExec.family === 'local_llama' ? 'Offline' : smaranExec.family}`
         };
         nextSmarans = [taggedSmaran, ...vault.smarans];
 
@@ -729,9 +779,13 @@ export const SaarApp: React.FC = () => {
           const mannan: MannanSynthesis = await runMannanSynthesis(
             [taggedSmaran],
             {
-              tier: effectiveTier,
+              tier: mannanExec.tier,
               intent: 'digest',
-              providerConfig: { family, modelId: 'default', apiKey }
+              providerConfig: {
+                family: mannanExec.family,
+                modelId: mannanExec.modelId,
+                apiKey: mannanExec.apiKey
+              }
             },
             providerClient
           );
@@ -768,13 +822,11 @@ export const SaarApp: React.FC = () => {
       return;
     }
 
-    const isOffline = family === 'local_llama';
-    const effectiveTier: LadderTier = isOffline ? 1 : tier;
-    const apiKey = isOffline ? '' : getActiveApiKey();
+    const mannanExec = resolveStageExecution('mannan', family, tier, keys, stageModels);
 
-    if (effectiveTier === 2 && !apiKey) {
+    if (mannanExec.tier === 2 && !mannanExec.apiKey) {
       setActiveTab('settings');
-      setStatusNote(`Error: Enter your ${family.toUpperCase()} API key in Keys.`);
+      setStatusNote(`Error: Enter your ${mannanExec.family.toUpperCase()} API key in Keys.`);
       return;
     }
 
@@ -782,8 +834,8 @@ export const SaarApp: React.FC = () => {
     setIsMixing(true);
     try {
       setStatusNote(
-        effectiveTier === 2
-          ? `MANTHAN (${family.toUpperCase()}): ${
+        mannanExec.tier === 2
+          ? `MANTHAN (${mannanExec.family.toUpperCase()}): ${
               mixMode === 'existing' && existing ? 'Merging into' : 'Churning'
             } ${chosenShrutis.length} Shruti · ${chosenSmarans.length} Smaran · ${
               chosenPdfs.length
@@ -793,14 +845,18 @@ export const SaarApp: React.FC = () => {
 
       const mixed = await runLiveNotebookMix(
         {
-          tier: effectiveTier,
+          tier: mannanExec.tier,
           targetMode: mixMode,
           existingMannan: existing,
           audios: [],
           shrutis: chosenShrutis,
           smarans: chosenSmarans,
           pdfs: chosenPdfs,
-          providerConfig: { family, modelId: 'default', apiKey }
+          providerConfig: {
+            family: mannanExec.family,
+            modelId: mannanExec.modelId,
+            apiKey: mannanExec.apiKey
+          }
         },
         providerClient
       );
@@ -825,6 +881,93 @@ export const SaarApp: React.FC = () => {
   async function syncCloudHook() {
     const res = await cloudVault.pushSnapshot(vault);
     setStatusNote(res.message);
+  }
+
+  async function handleGoogleDriveBackup() {
+    if (isDriveSyncing) return;
+    setIsDriveSyncing(true);
+    try {
+      saveEcosystemSyncConfig(ecosystemCfg);
+      const msg = await backupVaultToGoogleDrive(vault, ecosystemCfg.googleOAuthClientId);
+      setStatusNote(msg);
+    } catch (err) {
+      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Google Drive backup failed'}`);
+    } finally {
+      setIsDriveSyncing(false);
+    }
+  }
+
+  async function handleGoogleDriveRestore() {
+    if (isDriveSyncing) return;
+    setIsDriveSyncing(true);
+    try {
+      saveEcosystemSyncConfig(ecosystemCfg);
+      const res = await restoreVaultFromGoogleDrive(vault, ecosystemCfg.googleOAuthClientId);
+      await persist(res.merged, res.message);
+    } catch (err) {
+      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Google Drive restore failed'}`);
+    } finally {
+      setIsDriveSyncing(false);
+    }
+  }
+
+  async function handleLocalVaultExport() {
+    try {
+      const payload = buildVaultBackupJson(vault);
+      const stamp = new Date().toISOString().slice(0, 10);
+      const msg = await saveAndShareMindmapFile(
+        `saar-vault-${stamp}.saar-vault.json`,
+        payload,
+        'application/json'
+      );
+      setStatusNote(msg.toUpperCase());
+    } catch (err) {
+      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Backup export failed'}`);
+    }
+  }
+
+  async function handleLocalVaultRestore(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const { merged, addedCount } = mergeVaultBackupJson(vault, text);
+      await persist(merged, `VAULT RESTORED: Merged ${addedCount} new item(s) from ${file.name}.`);
+    } catch (err) {
+      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Invalid backup JSON'}`);
+    }
+  }
+
+  async function handleSendToSutramandal(title: string, content: string, stage: FolioSheet) {
+    setOpenMenuId(null);
+    try {
+      const msg = await handoffToSutramandal(
+        title,
+        content,
+        stage,
+        ecosystemCfg.sutramandalUrl
+      );
+      setStatusNote(msg.toUpperCase());
+    } catch (err) {
+      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Sutramandal handoff failed'}`);
+    }
+  }
+
+  function handleCustomLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (result) {
+        setCustomLogoUrl(result);
+        saveCustomLogoUrl(result);
+        setStatusNote('UPDATED SAAR LOGO MARK.');
+      }
+    };
+    reader.readAsDataURL(file);
   }
 
   const isError = statusNote.toLowerCase().includes('error');
@@ -870,8 +1013,15 @@ export const SaarApp: React.FC = () => {
           className="saar-menu-item"
           onClick={() => handleMindmapExport(title, content, stage, 'sutramandal')}
         >
-          <span>Sutramandal Map</span>
+          <span>Sutramandal File</span>
           <small>.JSON</small>
+        </button>
+        <button
+          className="saar-menu-item"
+          onClick={() => handleSendToSutramandal(title, content, stage)}
+        >
+          <span>Open in Sutramandal</span>
+          <small>↗ APP</small>
         </button>
       </div>
     );
@@ -1102,9 +1252,7 @@ export const SaarApp: React.FC = () => {
     >
       <header className="saar-topbar">
         <div className="saar-brand">
-          <div className="saar-bindu" aria-hidden="true">
-            <div className="saar-bindu-dot" />
-          </div>
+          <SaarLogoMark size={30} customLogoUrl={customLogoUrl} />
           <div>
             <h1 className="saar-title">Saar</h1>
             <p className="saar-subtitle">Shruti · Smaran · Mannan</p>
@@ -1824,10 +1972,20 @@ export const SaarApp: React.FC = () => {
       )}
 
       {activeTab === 'settings' && (
-        <section className="saar-paper" style={{ maxWidth: 600 }}>
+        <section className="saar-paper" style={{ maxWidth: 680 }}>
           <h2 className="saar-paper-title" style={{ marginBottom: 16 }}>
-            Keys, Vault Cap &amp; Storage Guardrails
+            Keys, BYOK Models &amp; Ecosystem Sync
           </h2>
+
+          {/* iOS Safari Standalone PWA Install Guidance */}
+          {pwaEnv.isIos && !pwaEnv.isStandalone && (
+            <div className="saar-ios-banner">
+              <strong>Install Saar on iPhone / iPad:</strong> Tap Safari’s{' '}
+              <strong>Share (□↑)</strong> button and choose{' '}
+              <strong>Add to Home Screen</strong> for full-screen offline PWA capture with
+              Safari-safe AAC/MP4 recording.
+            </div>
+          )}
 
           {/* Vault Storage RAG Card & Audio Purge */}
           <div className="saar-rag-card" style={{ marginBottom: 18 }}>
@@ -1914,7 +2072,228 @@ export const SaarApp: React.FC = () => {
             </select>
           </label>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+          {/* Per-Stage BYOK Model Catalog (Shruti vs Smaran vs Mannan) */}
+          <div
+            className="saar-section"
+            style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--paper-border)' }}
+          >
+            <div className="saar-deck-heading" style={{ marginBottom: 10 }}>
+              <span>Per-Stage BYOK Model Assignment</span>
+              <button
+                type="button"
+                className="saar-btn saar-btn-sm saar-btn-ghost"
+                onClick={() => setStageModels(DEFAULT_PER_STAGE_CONFIG)}
+              >
+                Reset Defaults
+              </button>
+            </div>
+
+            <div className="saar-stage-grid">
+              {(
+                [
+                  { id: 'shruti', label: '01 · SHRUTI (TRANSCRIPTION)' },
+                  { id: 'smaran', label: '02 · SMARAN (REFLECTION)' },
+                  { id: 'mannan', label: '03 · MANNAN / MANTHAN (SYNTHESIS)' }
+                ] as const
+              ).map((st) => {
+                const cfg = stageModels[st.id];
+                const matchingCatalog = MODEL_CATALOG.filter((m) => m.stages.includes(st.id));
+                return (
+                  <div key={st.id} className="saar-stage-card">
+                    <div className="saar-stage-card-head">
+                      <span
+                        style={{
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: 'var(--ink)'
+                        }}
+                      >
+                        {st.label}
+                      </span>
+                      <select
+                        className="saar-inline-select"
+                        value={cfg.mode}
+                        onChange={(e) =>
+                          setStageModels({
+                            ...stageModels,
+                            [st.id]: {
+                              ...cfg,
+                              mode: e.target.value as 'deck' | 'override'
+                            }
+                          })
+                        }
+                      >
+                        <option value="deck">Follow Deck Rocker</option>
+                        <option value="override">Pinned Stage Model</option>
+                      </select>
+                    </div>
+
+                    {cfg.mode === 'override' && (
+                      <div className="saar-stage-controls">
+                        <select
+                          className="saar-input"
+                          style={{ height: 34, fontSize: 12 }}
+                          value={cfg.family}
+                          onChange={(e) =>
+                            setStageModels({
+                              ...stageModels,
+                              [st.id]: {
+                                ...cfg,
+                                family: e.target.value as ModelFamily,
+                                modelId: 'default'
+                              }
+                            })
+                          }
+                        >
+                          <option value="sarvam">Sarvam</option>
+                          <option value="google">Gemini</option>
+                          <option value="local_llama">Offline</option>
+                        </select>
+
+                        <select
+                          className="saar-input"
+                          style={{ height: 34, fontSize: 12 }}
+                          value={cfg.modelId}
+                          onChange={(e) =>
+                            setStageModels({
+                              ...stageModels,
+                              [st.id]: { ...cfg, modelId: e.target.value }
+                            })
+                          }
+                        >
+                          {matchingCatalog
+                            .filter((m) => m.family === cfg.family || m.id === 'default')
+                            .map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.label}
+                              </option>
+                            ))}
+                        </select>
+
+                        <input
+                          className="saar-input"
+                          style={{ height: 34, fontSize: 12, gridColumn: '1 / -1' }}
+                          value={cfg.customModelId}
+                          onChange={(e) =>
+                            setStageModels({
+                              ...stageModels,
+                              [st.id]: { ...cfg, customModelId: e.target.value }
+                            })
+                          }
+                          placeholder="Optional custom / unlisted model ID (overrides dropdown)..."
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Cloud Vault & Sutramandal Ecosystem Sync */}
+          <div
+            className="saar-section"
+            style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--paper-border)' }}
+          >
+            <div className="saar-deck-heading">Cloud Vault &amp; Sutramandal Sync</div>
+
+            <label className="saar-field">
+              <span>Google OAuth Web Client ID (for Google Drive Vault backup)</span>
+              <input
+                className="saar-input"
+                type="text"
+                value={ecosystemCfg.googleOAuthClientId}
+                onChange={(e) =>
+                  setEcosystemCfg({ ...ecosystemCfg, googleOAuthClientId: e.target.value })
+                }
+                placeholder="1004652114015-xxxx.apps.googleusercontent.com"
+              />
+            </label>
+
+            <label className="saar-field">
+              <span>Sutramandal App URL (direct mindmap handoff target)</span>
+              <input
+                className="saar-input"
+                type="url"
+                value={ecosystemCfg.sutramandalUrl}
+                onChange={(e) =>
+                  setEcosystemCfg({ ...ecosystemCfg, sutramandalUrl: e.target.value })
+                }
+                placeholder="https://sutramandal.netlify.app"
+              />
+            </label>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+              <button
+                type="button"
+                className="saar-btn saar-btn-sm"
+                onClick={handleGoogleDriveBackup}
+                disabled={isDriveSyncing}
+              >
+                {isDriveSyncing ? 'Syncing Drive...' : '↑ Backup to Google Drive'}
+              </button>
+              <button
+                type="button"
+                className="saar-btn saar-btn-sm"
+                onClick={handleGoogleDriveRestore}
+                disabled={isDriveSyncing}
+              >
+                ↓ Restore from Drive
+              </button>
+              <button
+                type="button"
+                className="saar-btn saar-btn-sm"
+                onClick={handleLocalVaultExport}
+              >
+                Export Vault File
+              </button>
+              <label className="saar-btn saar-btn-sm">
+                Restore Vault File
+                <input
+                  type="file"
+                  accept=".json"
+                  className="saar-file-input"
+                  onChange={handleLocalVaultRestore}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Saar Logo Mark Customization Slot */}
+          <div
+            className="saar-section"
+            style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--paper-border)' }}
+          >
+            <div className="saar-deck-heading">Saar Brand Emblem</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <SaarLogoMark size={38} customLogoUrl={customLogoUrl} />
+              <label className="saar-btn saar-btn-sm">
+                Upload Custom Logo (SVG/PNG)
+                <input
+                  type="file"
+                  accept="image/svg+xml,image/png,image/webp"
+                  className="saar-file-input"
+                  onChange={handleCustomLogoUpload}
+                />
+              </label>
+              {customLogoUrl && (
+                <button
+                  type="button"
+                  className="saar-btn saar-btn-sm saar-btn-ghost"
+                  onClick={() => {
+                    setCustomLogoUrl('');
+                    saveCustomLogoUrl('');
+                    setStatusNote('RESTORED DEFAULT SAAR BINDU-NAD EMBLEM.');
+                  }}
+                >
+                  Reset Emblem
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
             <button className="saar-btn saar-btn-terracotta" onClick={handleSaveKeys}>
               Save Settings
             </button>
