@@ -233,7 +233,7 @@ async function deliverBinaryOrTextFile(
   }
 
   const blob = payload.bytes
-    ? new Blob([payload.bytes], { type: mimeType })
+    ? new Blob([payload.bytes as unknown as BlobPart], { type: mimeType })
     : new Blob([payload.text || ''], { type: mimeType });
 
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
