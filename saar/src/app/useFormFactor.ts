@@ -4,7 +4,7 @@ export type FormFactor = 'pocket' | 'console';
 
 function detectFormFactor(): FormFactor {
   const width = window.visualViewport?.width ?? window.innerWidth;
-  return width >= 720 ? 'console' : 'pocket';
+  return width >= 600 ? 'console' : 'pocket';
 }
 
 export function useFormFactor(): FormFactor {

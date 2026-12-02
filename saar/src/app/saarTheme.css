@@ -1,4 +1,52 @@
-@import url('https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,500;0,600;1,400&family=Inter:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap');
+@font-face {
+  font-family: 'SaarSerif';
+  src: url('./fonts/LiberationSerif-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SaarSerif';
+  src: url('./fonts/LiberationSerif-Bold.ttf') format('truetype');
+  font-weight: 600 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SaarSerif';
+  src: url('./fonts/LiberationSerif-Italic.ttf') format('truetype');
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SaarSans';
+  src: url('./fonts/LiberationSans-Regular.ttf') format('truetype');
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SaarSans';
+  src: url('./fonts/LiberationSans-Bold.ttf') format('truetype');
+  font-weight: 600 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SaarMono';
+  src: url('./fonts/LiberationMono-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'SaarMono';
+  src: url('./fonts/LiberationMono-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root {
   --chassis-bg: #F4F1E8;
@@ -13,11 +61,14 @@
   --terracotta: #C2593F;
   --terracotta-deep: #A4462F;
   --saffron: #D99B26;
+  --rag-green: #2E7D4F;
+  --rag-amber: #C98218;
+  --rag-red: #B83A28;
   --metal-top: #F7F4EE;
   --metal-bottom: #E2DCD0;
-  --font-serif: 'EB Garamond', Garamond, Georgia, serif;
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'Space Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-serif: 'SaarSerif', Georgia, 'Times New Roman', serif;
+  --font-sans: 'SaarSans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'SaarMono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 * {
@@ -36,11 +87,10 @@ html, body {
   overflow-x: hidden;
 }
 
-/* Explicit Android WebView status-bar / camera-cutout clearance on BOTH Pocket & Console */
 .saar-shell {
   min-height: 100dvh;
   width: 100%;
-  max-width: 1320px;
+  max-width: 1360px;
   margin: 0 auto;
   padding-top: max(calc(env(safe-area-inset-top, 0px) + 16px), 44px);
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
@@ -50,8 +100,8 @@ html, body {
 }
 
 .saar-shell[data-form-factor="console"] {
-  padding-left: calc(env(safe-area-inset-left, 0px) + 22px);
-  padding-right: calc(env(safe-area-inset-right, 0px) + 22px);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 20px);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 20px);
 }
 
 /* Header */
@@ -98,8 +148,8 @@ html, body {
 
 .saar-title {
   font-family: var(--font-serif);
-  font-size: 26px;
-  font-weight: 600;
+  font-size: 27px;
+  font-weight: 700;
   letter-spacing: 0.01em;
   line-height: 1;
   margin: 0;
@@ -109,7 +159,7 @@ html, body {
 .saar-subtitle {
   font-family: var(--font-mono);
   font-size: 9.5px;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ink-muted);
   margin: 3px 0 0;
@@ -119,12 +169,59 @@ html, body {
 .saar-topbar-right {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex: 0 0 auto;
+  flex-wrap: wrap;
   max-width: 100%;
 }
 
-/* Top Navigation — Flush Metallic Segmented Strip */
+/* Kshan Hardware Link Pill */
+.saar-link-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--deck-border);
+  background: var(--paper-bg);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.saar-link-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #9B9488;
+  display: inline-block;
+}
+
+.saar-link-pill.is-connected {
+  border-color: rgba(46, 125, 79, 0.45);
+  color: var(--rag-green);
+}
+.saar-link-pill.is-connected i {
+  background: var(--rag-green);
+  box-shadow: 0 0 6px rgba(46, 125, 79, 0.7);
+}
+
+.saar-link-pill.is-simulated {
+  border-color: rgba(201, 130, 24, 0.45);
+  color: var(--rag-amber);
+}
+.saar-link-pill.is-simulated i {
+  background: var(--rag-amber);
+  box-shadow: 0 0 6px rgba(201, 130, 24, 0.7);
+}
+
+/* Top Navigation */
 .saar-nav {
   display: inline-flex;
   background: var(--deck-bg);
@@ -174,13 +271,13 @@ html, body {
   background: var(--ink);
 }
 
-@media (max-width: 520px) {
+@media (max-width: 560px) {
   .saar-braun-matrix {
     display: none;
   }
 }
 
-/* Explicit Form-Factor Layout */
+/* Explicit Form-Factor Layout (Pocket vs Unfolded Fold Console — applies to BOTH Vault & Manthan) */
 .saar-atelier {
   display: grid;
   grid-template-columns: 1fr;
@@ -189,11 +286,11 @@ html, body {
 }
 
 .saar-shell[data-form-factor="console"] .saar-atelier {
-  grid-template-columns: minmax(330px, 385px) minmax(0, 1fr);
-  gap: 22px;
+  grid-template-columns: minmax(310px, 375px) minmax(0, 1fr);
+  gap: 20px;
 }
 
-/* Instrument Deck (Braun T3 / SK4 tactile chassis) */
+/* Instrument Deck */
 .saar-deck {
   background: var(--deck-bg);
   border: 1px solid var(--deck-border);
@@ -209,7 +306,7 @@ html, body {
   border-radius: 7px;
   padding: 10px 12px;
   box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.55);
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   font-family: var(--font-mono);
 }
 
@@ -219,7 +316,7 @@ html, body {
   justify-content: space-between;
   gap: 8px;
   font-size: 9.5px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: #A8A196;
   padding-bottom: 7px;
@@ -291,6 +388,42 @@ html, body {
   to { height: 15px; opacity: 1; }
 }
 
+/* Compact Dual RAG Strip on Deck */
+.saar-deck-rags {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.saar-mini-rag {
+  background: rgba(250, 248, 243, 0.72);
+  border: 1px solid var(--deck-border);
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.saar-mini-rag-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  color: var(--ink-muted);
+}
+
+.saar-rag-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.saar-rag-dot.is-green { background: var(--rag-green); }
+.saar-rag-dot.is-amber { background: var(--rag-amber); }
+.saar-rag-dot.is-red { background: var(--rag-red); }
+
 /* Main Dial + Action Deck Row */
 .saar-instrument-row {
   display: grid;
@@ -358,7 +491,7 @@ html, body {
 .saar-knob-caption {
   font-family: var(--font-mono);
   font-size: 9px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-muted);
 }
@@ -550,8 +683,9 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
-  padding-top: 8px;
+  padding-top: 6px;
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--ink-muted);
@@ -599,7 +733,7 @@ html, body {
   justify-content: space-between;
   font-family: var(--font-mono);
   font-size: 10px;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-muted);
   margin: 0 0 8px;
@@ -653,7 +787,7 @@ html, body {
   margin-top: 2px;
 }
 
-/* Paper Sheet & 3-Sheet Folio Reader */
+/* Paper Sheet & 3D Book-Fold Folio Reader */
 .saar-paper {
   background: var(--paper-bg);
   border: 1px solid var(--paper-border);
@@ -680,22 +814,26 @@ html, body {
 .saar-paper-title {
   font-family: var(--font-serif);
   font-size: 24px;
-  font-weight: 600;
+  font-weight: 700;
   margin: 0;
   line-height: 1.2;
 }
 
 .saar-folio {
   background: #FBF8F1;
-  border: 1px solid rgba(34, 30, 26, 0.12);
+  border: 1px solid rgba(34, 30, 26, 0.14);
   border-radius: 10px;
   display: flex;
   flex-direction: column;
   min-height: 360px;
+  perspective: 1400px;
+  overflow: hidden;
 }
 
 .saar-folio--console {
-  box-shadow: inset 14px 0 18px -14px rgba(34, 28, 20, 0.16);
+  box-shadow:
+    inset 16px 0 20px -14px rgba(34, 28, 20, 0.2),
+    0 4px 14px rgba(24, 20, 16, 0.05);
 }
 
 .saar-folio-bar {
@@ -718,7 +856,7 @@ html, body {
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   padding: 6px 9px;
   border-radius: 6px;
   border: 1px solid transparent;
@@ -769,20 +907,104 @@ html, body {
   gap: 5px;
 }
 
+.saar-speaker-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 12px;
+  border-bottom: 1px dashed var(--paper-border);
+  background: rgba(250, 248, 243, 0.75);
+}
+
+.saar-speaker-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin-right: 2px;
+}
+
+.saar-speaker-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid #C8C0B0;
+  background: var(--paper-bg);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.saar-speaker-chip.is-named {
+  border-color: var(--terracotta);
+  color: var(--terracotta-deep);
+  background: #FDF5F2;
+}
+
 .saar-folio-page {
   flex: 1;
-  padding: 16px 18px;
+  padding: 18px 20px;
   font-family: var(--font-serif);
   font-size: 18px;
-  line-height: 1.65;
+  line-height: 1.68;
   color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
+  position: relative;
+  background: linear-gradient(90deg, rgba(34, 28, 20, 0.05) 0%, rgba(251, 248, 241, 0) 3.5%, rgba(251, 248, 241, 0) 97%, rgba(34, 28, 20, 0.03) 100%);
 }
 
 .saar-folio-page.is-scroll {
-  max-height: 55vh;
+  max-height: 56vh;
   overflow-y: auto;
+}
+
+/* 3D Spine-Hinged Book Page Fold */
+.saar-book-leaf {
+  transform-origin: left center;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+}
+
+.saar-book-leaf.is-forward {
+  animation: saarBookFoldNext 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.saar-book-leaf.is-backward {
+  animation: saarBookFoldPrev 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes saarBookFoldNext {
+  0% {
+    opacity: 0.35;
+    transform: perspective(1400px) rotateY(-28deg) translateX(10px);
+    box-shadow: -16px 0 28px rgba(30, 25, 18, 0.16);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1400px) rotateY(0deg) translateX(0);
+    box-shadow: none;
+  }
+}
+
+@keyframes saarBookFoldPrev {
+  0% {
+    opacity: 0.35;
+    transform: perspective(1400px) rotateY(24deg) translateX(-10px);
+    box-shadow: 16px 0 28px rgba(30, 25, 18, 0.16);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1400px) rotateY(0deg) translateX(0);
+    box-shadow: none;
+  }
 }
 
 .saar-folio-empty {
@@ -853,25 +1075,6 @@ html, body {
   position: relative;
 }
 
-.saar-run-block {
-  padding: 12px 0;
-  border-top: 1px dashed var(--paper-border);
-}
-
-.saar-run-block:first-of-type {
-  border-top: none;
-  padding-top: 2px;
-}
-
-.saar-run-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
 .saar-prose {
   font-family: var(--font-sans);
   font-size: 14.5px;
@@ -934,25 +1137,21 @@ html, body {
   color: #A43524;
 }
 
-/* Mixer Layout */
-.saar-mixer-sources {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 14px;
-  margin-top: 14px;
-}
-
-@media (min-width: 900px) {
-  .saar-mixer-sources {
-    grid-template-columns: repeat(3, 1fr);
-  }
+/* Manthan Source Lists inside Deck */
+.saar-manthan-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
 }
 
 .saar-source-col {
   background: var(--paper-bg);
   border: 1px solid var(--paper-border);
   border-radius: 8px;
-  padding: 12px;
+  padding: 10px 12px;
+  max-height: 185px;
+  overflow-y: auto;
 }
 
 .saar-check-row {
@@ -968,6 +1167,188 @@ html, body {
 
 .saar-check-row:last-child {
   border-bottom: none;
+}
+
+/* Kshan Sync Sheet & Dual RAG Meters */
+.saar-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(24, 22, 19, 0.55);
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+}
+
+@media (min-width: 600px) {
+  .saar-modal-backdrop {
+    align-items: center;
+  }
+}
+
+.saar-sync-sheet {
+  width: 100%;
+  max-width: 660px;
+  max-height: 88dvh;
+  background: var(--chassis-bg);
+  border: 1px solid var(--deck-border);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 18px 44px rgba(18, 16, 14, 0.35);
+}
+
+.saar-sync-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.saar-rag-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.saar-rag-card {
+  background: var(--paper-bg);
+  border: 1px solid var(--paper-border);
+  border-radius: 9px;
+  padding: 9px 11px;
+}
+
+.saar-rag-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  margin-bottom: 6px;
+}
+
+.saar-rag-badge {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 9px;
+}
+.saar-rag-badge.is-green { background: rgba(46, 125, 79, 0.14); color: var(--rag-green); }
+.saar-rag-badge.is-amber { background: rgba(201, 130, 24, 0.16); color: var(--rag-amber); }
+.saar-rag-badge.is-red { background: rgba(184, 58, 40, 0.16); color: var(--rag-red); }
+
+.saar-rag-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--deck-bg);
+  overflow: hidden;
+}
+
+.saar-rag-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 220ms ease;
+}
+.saar-rag-fill.is-green { background: var(--rag-green); }
+.saar-rag-fill.is-amber { background: var(--rag-amber); }
+.saar-rag-fill.is-red { background: var(--rag-red); }
+
+.saar-rag-sub {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ink-muted);
+  margin-top: 5px;
+}
+
+.saar-sync-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.saar-sync-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 140px;
+}
+
+.saar-sync-empty {
+  background: var(--paper-bg);
+  border: 1px dashed var(--deck-border);
+  border-radius: 9px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.saar-sync-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  background: var(--paper-bg);
+  border: 1px solid var(--paper-border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.saar-sync-row.is-selected {
+  border-color: var(--terracotta);
+}
+
+.saar-sync-row.is-disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.saar-sync-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.saar-dup-pill {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 4px;
+}
+.saar-dup-pill.is-new { background: rgba(46, 125, 79, 0.14); color: var(--rag-green); }
+.saar-dup-pill.is-in_vault { background: var(--deck-bg); color: var(--ink-muted); }
+.saar-dup-pill.is-invalid { background: rgba(184, 58, 40, 0.16); color: var(--rag-red); }
+
+.saar-sync-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--deck-border);
+}
+
+.saar-sync-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
 }
 
 /* Settings Inputs */
@@ -995,62 +1376,4 @@ html, body {
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 13.5px;
-}
-
-/* Tactile Folio Page Turn Animation */
-.saar-page-turn {
-  animation: saarPageFlip 180ms ease-out;
-}
-
-@keyframes saarPageFlip {
-  from {
-    opacity: 0.45;
-    transform: translateX(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-/* === v13 AUDIO PACK: Samwad Speaker Roster Bar === */
-.saar-speaker-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 7px 12px;
-  border-bottom: 1px dashed var(--paper-border);
-  background: rgba(250, 248, 243, 0.75);
-}
-
-.saar-speaker-label {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-muted);
-  margin-right: 2px;
-}
-
-.saar-speaker-chip {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: 1px solid #C8C0B0;
-  background: var(--paper-bg);
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.saar-speaker-chip.is-named {
-  border-color: var(--terracotta);
-  color: var(--terracotta-deep);
-  background: #FDF5F2;
 }
