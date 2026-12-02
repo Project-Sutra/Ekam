@@ -10,7 +10,7 @@ export interface AudioGuardResult {
   durationSec?: number;
 }
 
-// Strict compliant voice formats only (blocks .mp3, .off, etc.)
+// Strict compliant voice formats only (hard-blocks .mp3, .off, etc.)
 const ALLOWED_EXTENSIONS = new Set(['wav', 'm4a', 'aac', 'ogg', 'webm', 'flac']);
 
 function getExtension(filename: string): string {
