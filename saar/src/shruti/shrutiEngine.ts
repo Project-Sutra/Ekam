@@ -1,80 +1,70 @@
-import { readAudioAsBase64 } from '../common/localStore';
-import { inferAudioMimeType } from '../ingest/mediaIngestor';
+import { resolveAudioPlaybackUrl } from '../common/localStore';
+import { decodeTo16kMonoFloat32, prepareAudioChunks } from '../ingest/audioOptimizer';
 import { AudioRecordItem, LadderTier, ModelFamily, ShrutiArtifact } from '../types/saar';
-import { splitBase64AudioForSarvam } from './audioChunker';
-import { transcribeWithOfflineWhisper } from './whisperOffline';
+import {
+  formatSpeakerTurns,
+  normalizeSpeakerLabel,
+  SpeakerSegment,
+  stitchTranscriptChunks
+} from './speakerUtils';
 
-export interface ShrutiRunOptions {
+export type WhisperModelSize = 'base' | 'small';
+
+export interface RunShrutiOptions {
   tier: LadderTier;
-  family?: ModelFamily;
-  apiKey?: string;
+  family: ModelFamily;
+  apiKey: string;
   languageHint?: string;
-  customTranscript?: string;
-  engineLabel?: string;
-  onProgress?: (message: string) => void;
+  whisperModel?: WhisperModelSize;
+  enableDiarization?: boolean;
+  onProgress?: (msg: string) => void;
 }
 
-async function transcribeWithGemini(
-  base64: string,
-  mimeType: string,
-  apiKey: string,
-  languageHint: string,
-  posture: string
-): Promise<string> {
-  const prompt =
-    posture === 'samwad'
-      ? `Transcribe this multi-speaker conversation accurately. Preserve Hinglish/Indic words naturally. Label speakers clearly (e.g., Speaker 1, Speaker 2, or by name if mentioned). Language hint: ${languageHint}. Return only the transcript.`
-      : `Transcribe this audio accurately with clean punctuation. Preserve Hinglish/Indic words naturally. Language hint: ${languageHint}. Return only the transcript.`;
+export type DiarizedShrutiArtifact = ShrutiArtifact & {
+  speakerMap?: Record<string, string>;
+};
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            {
-              inline_data: {
-                mime_type: mimeType,
-                data: base64
-              }
-            }
-          ]
-        }
-      ]
-    })
-  });
+const SARVAM_STT_URL = 'https://api.sarvam.ai/speech-to-text';
+const SARVAM_CONCURRENCY = 3;
 
+async function fetchAudioBlob(audio: AudioRecordItem): Promise<Blob> {
+  const url = await resolveAudioPlaybackUrl(audio);
+  if (!url) {
+    throw new Error(`Audio source "${audio.title}" could not be loaded from vault.`);
+  }
+  const res = await fetch(url);
   if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini STT error ${res.status}: ${errText.slice(0, 220)}`);
+    throw new Error(`Failed to read audio stream (${res.status}).`);
+  }
+  return res.blob();
+}
+
+function mapSarvamLanguage(hint?: string): string {
+  if (!hint || hint === 'auto') return 'unknown';
+  return hint;
+}
+
+interface SarvamChunkResult {
+  text: string;
+  segments?: SpeakerSegment[];
+}
+
+async function callSarvamSingleChunk(
+  wavBlob: Blob,
+  apiKey: string,
+  languageCode: string,
+  diarize: boolean,
+  attempt = 1
+): Promise<SarvamChunkResult> {
+  const form = new FormData();
+  form.append('file', wavBlob, 'chunk.wav');
+  form.append('model', 'saarika:v2.5');
+  form.append('language_code', languageCode);
+  if (diarize) {
+    form.append('with_diarization', 'true');
   }
 
-  const data = await res.json();
-  const text =
-    data?.candidates?.[0]?.content?.parts
-      ?.map((p: { text?: string }) => p.text || '')
-      .join('')
-      .trim() || '';
-
-  return text || '(Gemini returned an empty transcript)';
-}
-
-async function transcribeSingleSarvamChunk(
-  blob: Blob,
-  fileName: string,
-  apiKey: string,
-  languageHint: string
-): Promise<string> {
-  const form = new FormData();
-  form.append('file', blob, fileName);
-  form.append('model', 'saaras:v4');
-  form.append('mode', languageHint === 'auto' ? 'codemix' : 'transcribe');
-  form.append('language_code', languageHint === 'auto' ? 'unknown' : languageHint);
-
-  const res = await fetch('https://api.sarvam.ai/speech-to-text', {
+  const res = await fetch(SARVAM_STT_URL, {
     method: 'POST',
     headers: {
       'api-subscription-key': apiKey
@@ -82,134 +72,323 @@ async function transcribeSingleSarvamChunk(
     body: form
   });
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Sarvam STT error ${res.status}: ${errText.slice(0, 220)}`);
+  if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+    await new Promise((r) => setTimeout(r, 600 * attempt));
+    return callSarvamSingleChunk(wavBlob, apiKey, languageCode, diarize, attempt + 1);
   }
 
-  const data = await res.json();
-  return String(data?.transcript || '').trim();
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    // Fallback if endpoint rejects with_diarization on older plan/model
+    if (diarize && res.status === 400 && errText.toLowerCase().includes('diariz')) {
+      return callSarvamSingleChunk(wavBlob, apiKey, languageCode, false, attempt);
+    }
+    throw new Error(`Sarvam API error (${res.status}): ${errText.slice(0, 140) || res.statusText}`);
+  }
+
+  const data = (await res.json()) as {
+    transcript?: string;
+    diarized_transcript?: {
+      entries?: Array<{ speaker_id?: string; transcript?: string }>;
+    };
+  };
+
+  const entries = data.diarized_transcript?.entries;
+  if (diarize && Array.isArray(entries) && entries.length > 0) {
+    const segments: SpeakerSegment[] = entries
+      .filter((e) => e.transcript && e.transcript.trim())
+      .map((e, idx) => ({
+        speakerId: normalizeSpeakerLabel(e.speaker_id ?? idx),
+        text: (e.transcript || '').trim()
+      }));
+    if (segments.length > 0) {
+      return {
+        text: formatSpeakerTurns(segments),
+        segments
+      };
+    }
+  }
+
+  return { text: (data.transcript || '').trim() };
 }
 
-async function transcribeWithSarvam(
-  base64: string,
-  mimeType: string,
-  fileName: string,
+async function runSarvamParallel(
+  audioBlob: Blob,
   apiKey: string,
-  languageHint: string,
+  languageHint: string | undefined,
+  diarize: boolean,
   onProgress?: (msg: string) => void
-): Promise<{ transcript: string; chunkCount: number }> {
-  onProgress?.('1/3 Shruti: Preparing audio for Sarvam...');
-  const { chunks } = await splitBase64AudioForSarvam(base64, mimeType, 28);
-  const parts: string[] = [];
+): Promise<{ transcript: string; label: string }> {
+  const plan = await prepareAudioChunks(audioBlob, onProgress);
+  const langCode = mapSarvamLanguage(languageHint);
+  const total = plan.chunks.length;
 
-  for (let i = 0; i < chunks.length; i++) {
-    if (chunks.length > 1) {
-      onProgress?.(`1/3 Shruti: Transcribing chunk ${i + 1} of ${chunks.length} via Sarvam...`);
-    } else {
-      onProgress?.('1/3 Shruti: Transcribing via Sarvam...');
+  if (plan.isShortClip) {
+    onProgress?.(
+      `SARVAM: Fast-path (${Math.round(plan.durationSec)}s)${diarize ? ' · Samwad speakers' : ''}...`
+    );
+    const single = await callSarvamSingleChunk(plan.chunks[0].wavBlob, apiKey, langCode, diarize);
+    return {
+      transcript: single.text,
+      label: `Sarvam 2.5${diarize ? ' · Samwad' : ''}`
+    };
+  }
+
+  // Bounded 3-worker parallel execution for long recordings
+  const results = new Array<SarvamChunkResult>(total);
+  let nextIdx = 0;
+  let completed = 0;
+
+  onProgress?.(`SARVAM: Dispatching ${total} chunks (${SARVAM_CONCURRENCY}x parallel)...`);
+
+  async function worker() {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= total) break;
+      const chunk = plan.chunks[idx];
+      results[idx] = await callSarvamSingleChunk(chunk.wavBlob, apiKey, langCode, diarize);
+      completed++;
+      onProgress?.(`SARVAM: ${completed}/${total} chunks complete...`);
     }
-    const chunkName = chunks.length > 1 ? `chunk_${i + 1}.wav` : fileName || 'audio.wav';
-    const text = await transcribeSingleSarvamChunk(chunks[i], chunkName, apiKey, languageHint);
-    if (text) {
-      parts.push(text);
-      const preview = text.length > 72 ? `…${text.slice(-72)}` : text;
-      onProgress?.(`LIVE [${i + 1}/${chunks.length}]: "${preview}"`);
+  }
+
+  const workers = Array.from({ length: Math.min(SARVAM_CONCURRENCY, total) }, () => worker());
+  await Promise.all(workers);
+
+  // If diarized segments returned across chunks, merge turns cleanly
+  const allSegments: SpeakerSegment[] = [];
+  let hasDiarized = false;
+  for (const r of results) {
+    if (r.segments && r.segments.length > 0) {
+      hasDiarized = true;
+      allSegments.push(...r.segments);
     }
+  }
+
+  const transcript = hasDiarized
+    ? formatSpeakerTurns(allSegments)
+    : stitchTranscriptChunks(results.map((r) => r.text));
+
+  return {
+    transcript,
+    label: `Sarvam 2.5 · ${total}x Parallel${diarize ? ' · Samwad' : ''}`
+  };
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+async function runGeminiAudio(
+  audioBlob: Blob,
+  apiKey: string,
+  languageHint: string | undefined,
+  diarize: boolean,
+  onProgress?: (msg: string) => void
+): Promise<{ transcript: string; label: string }> {
+  onProgress?.(
+    `GEMINI: Transcribing audio${diarize ? ' with Samwad speaker turns' : ''}...`
+  );
+  const plan = await prepareAudioChunks(audioBlob, onProgress);
+  // Combine into single 16 kHz mono WAV if short, or send original blob for long Gemini 1M context
+  const uploadBlob = plan.isShortClip ? plan.chunks[0].wavBlob : audioBlob;
+  const mimeType = uploadBlob.type || 'audio/wav';
+  const base64 = arrayBufferToBase64(await uploadBlob.arrayBuffer());
+
+  const langInstruction =
+    languageHint && languageHint !== 'auto'
+      ? `Primary language hint: ${languageHint}.`
+      : 'Transcribe faithfully in the spoken language(s), preserving natural Hinglish or code-switching without translating.';
+
+  const speakerInstruction = diarize
+    ? 'Identify distinct speakers and format every speaker turn strictly as "[Speaker 1] <spoken text>" and "[Speaker 2] <spoken text>" separated by a blank line. Do not invent speaker names.'
+    : 'Output clean, accurate verbatim prose paragraphs without timestamps or speaker prefixes.';
+
+  const prompt = `You are Shruti, a precision audio transcription engine. ${langInstruction} ${speakerInstruction} Return only the transcript text.`;
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+    apiKey
+  )}`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            { text: prompt },
+            { inlineData: { mimeType, data: base64 } }
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.1
+      }
+    })
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gemini Audio error (${res.status}): ${errText.slice(0, 140) || res.statusText}`);
+  }
+
+  const json = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const transcript = (json.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+  if (!transcript) {
+    throw new Error('Gemini returned an empty transcript.');
   }
 
   return {
-    transcript: parts.join(' ').trim() || '(Sarvam returned an empty transcript)',
-    chunkCount: chunks.length
+    transcript,
+    label: `Gemini 2.5 Flash${diarize ? ' · Samwad' : ''}`
+  };
+}
+
+// Cached offline Whisper pipeline instance
+let cachedWhisperModelId = '';
+let cachedWhisperPipeline: ((audio: Float32Array, opts?: Record<string, unknown>) => Promise<{ text?: string }>) | null = null;
+
+async function runOfflineWhisper(
+  audioBlob: Blob,
+  modelSize: WhisperModelSize,
+  languageHint: string | undefined,
+  onProgress?: (msg: string) => void
+): Promise<{ transcript: string; label: string }> {
+  const modelId = modelSize === 'small' ? 'Xenova/whisper-small' : 'Xenova/whisper-base';
+
+  // Dynamic import so builds never fail if @huggingface/transformers isn't bundled
+  const dynamicImport = new Function('m', 'return import(m)') as (
+    mod: string
+  ) => Promise<{
+    pipeline?: (
+      task: string,
+      model: string,
+      opts?: Record<string, unknown>
+    ) => Promise<(audio: Float32Array, opts?: Record<string, unknown>) => Promise<{ text?: string }>>;
+  }>;
+
+  let transformersMod;
+  try {
+    transformersMod = await dynamicImport('@huggingface/transformers');
+  } catch {
+    throw new Error(
+      'Offline Whisper runtime (@huggingface/transformers) is not installed in this build. Switch to Sarvam or Gemini, or bundle @huggingface/transformers.'
+    );
+  }
+
+  if (!transformersMod?.pipeline) {
+    throw new Error('Offline Whisper pipeline unavailable.');
+  }
+
+  if (!cachedWhisperPipeline || cachedWhisperModelId !== modelId) {
+    onProgress?.(
+      `WHISPER (${modelSize.toUpperCase()}): Loading on-device weights (cached after 1st run)...`
+    );
+    cachedWhisperPipeline = await transformersMod.pipeline(
+      'automatic-speech-recognition',
+      modelId,
+      {
+        dtype: 'q8',
+        progress_callback: (info: { status?: string; progress?: number }) => {
+          if (info?.status === 'progress' && typeof info.progress === 'number') {
+            onProgress?.(
+              `WHISPER (${modelSize.toUpperCase()}): Caching ${Math.round(info.progress)}%...`
+            );
+          }
+        }
+      }
+    );
+    cachedWhisperModelId = modelId;
+  }
+
+  onProgress?.(`WHISPER (${modelSize.toUpperCase()}): Decoding 16 kHz audio locally...`);
+  const pcm16k = await decodeTo16kMonoFloat32(audioBlob);
+
+  // Map Indian language hints to Whisper language codes; default to English/Hinglish Latin-friendly mode
+  const whisperLang =
+    languageHint && languageHint.startsWith('hi')
+      ? 'hindi'
+      : languageHint && languageHint.startsWith('mr')
+      ? 'marathi'
+      : languageHint && languageHint.startsWith('ta')
+      ? 'tamil'
+      : languageHint && languageHint.startsWith('te')
+      ? 'telugu'
+      : languageHint && languageHint.startsWith('bn')
+      ? 'bengali'
+      : 'english';
+
+  const output = await cachedWhisperPipeline(pcm16k, {
+    chunk_length_s: 25,
+    stride_length_s: 4,
+    language: whisperLang,
+    task: 'transcribe'
+  });
+
+  const transcript = (output?.text || '').trim();
+  if (!transcript) {
+    throw new Error('Offline Whisper produced an empty transcript.');
+  }
+
+  return {
+    transcript,
+    label: `Whisper ${modelSize === 'small' ? 'Small (Hinglish)' : 'Base (Offline)'}`
   };
 }
 
 export async function runShruti(
   audio: AudioRecordItem,
-  opts: ShrutiRunOptions
-): Promise<ShrutiArtifact> {
-  const lang = opts.languageHint || 'auto';
+  options: RunShrutiOptions
+): Promise<DiarizedShrutiArtifact> {
+  const {
+    tier,
+    family,
+    apiKey,
+    languageHint,
+    whisperModel = 'base',
+    enableDiarization = audio.posture === 'samwad',
+    onProgress
+  } = options;
 
-  if (opts.family === 'local_llama') {
-    const audioData = await readAudioAsBase64(audio);
-    if (!audioData) {
-      throw new Error('Could not read audio bytes from device storage. Please re-upload or re-record.');
-    }
-    const transcript = await transcribeWithOfflineWhisper(
-      audioData.base64,
-      lang,
-      opts.onProgress
+  const audioBlob = await fetchAudioBlob(audio);
+  let result: { transcript: string; label: string };
+
+  if (tier === 1 || family === 'local_llama') {
+    result = await runOfflineWhisper(audioBlob, whisperModel, languageHint, onProgress);
+  } else if (family === 'sarvam') {
+    result = await runSarvamParallel(
+      audioBlob,
+      apiKey,
+      languageHint,
+      enableDiarization,
+      onProgress
     );
-    return {
-      id: `shr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      audioId: audio.id,
-      tier: 1,
-      engineUsed: 'whisper-tiny-offline-wasm',
-      languageHint: lang,
-      transcript,
-      createdAtIso: new Date().toISOString()
-    };
-  }
-
-  if (opts.tier === 2 && opts.apiKey?.trim()) {
-    const audioData = await readAudioAsBase64(audio);
-    if (!audioData) {
-      throw new Error('Could not read audio bytes from device storage. Please re-upload the file.');
-    }
-
-    const safeMime = inferAudioMimeType(audio.title, audioData.mimeType);
-
-    if (opts.family === 'sarvam') {
-      const { transcript, chunkCount } = await transcribeWithSarvam(
-        audioData.base64,
-        safeMime,
-        audio.title,
-        opts.apiKey.trim(),
-        lang,
-        opts.onProgress
-      );
-      return {
-        id: `shr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        audioId: audio.id,
-        tier: 2,
-        engineUsed: chunkCount > 1 ? `sarvam-saaras-v4 (${chunkCount} chunks)` : 'sarvam-saaras-v4',
-        languageHint: lang,
-        transcript,
-        createdAtIso: new Date().toISOString()
-      };
-    }
-
-    opts.onProgress?.(`1/3 Shruti: Transcribing "${audio.title}" via Gemini...`);
-    const transcript = await transcribeWithGemini(
-      audioData.base64,
-      safeMime,
-      opts.apiKey.trim(),
-      lang,
-      audio.posture
+  } else {
+    result = await runGeminiAudio(
+      audioBlob,
+      apiKey,
+      languageHint,
+      enableDiarization,
+      onProgress
     );
-    return {
-      id: `shr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      audioId: audio.id,
-      tier: 2,
-      engineUsed: 'gemini-2.5-flash-stt',
-      languageHint: lang,
-      transcript,
-      createdAtIso: new Date().toISOString()
-    };
   }
-
-  const baseText =
-    opts.customTranscript?.trim() ||
-    audio.transcriptHint?.trim() ||
-    `Recorded ${audio.posture} audio "${audio.title}" (${Math.round(audio.sizeBytes / 1024)} KB) ready for reflection.`;
 
   return {
-    id: `shr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: `shr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     audioId: audio.id,
-    tier: opts.tier,
-    engineUsed: opts.tier === 1 ? 'shruti-tier1-local' : 'shruti-tier2-no-key-fallback',
-    languageHint: lang,
-    transcript: baseText,
-    createdAtIso: new Date().toISOString()
-  };
+    engineUsed: result.label,
+    transcript: result.transcript,
+    createdAtIso: new Date().toISOString(),
+    speakerMap: {}
+  } as DiarizedShrutiArtifact;
 }
