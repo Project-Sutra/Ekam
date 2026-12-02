@@ -44,6 +44,12 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Generate Saar Android Icons & Splash
+        working-directory: saar
+        run: |
+          npm install --no-save @capacitor/assets
+          npx capacitor-assets generate --android
+
       - name: Add Android microphone permission
         run: |
           MANIFEST="saar/android/app/src/main/AndroidManifest.xml"
