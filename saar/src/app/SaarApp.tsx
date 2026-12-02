@@ -433,8 +433,29 @@ export const SaarApp: React.FC = () => {
   async function handleCopyText(label: string, text: string) {
     setOpenMenuId(null);
     try {
-      await navigator.clipboard.writeText(text);
-      setStatusNote(`COPIED ${label.toUpperCase()} TO CLIPBOARD.`);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setStatusNote(`COPIED ${label.toUpperCase()} TO CLIPBOARD.`);
+        return;
+      }
+    } catch {
+      // fall through to textarea copy fallback
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      setStatusNote(
+        ok
+          ? `COPIED ${label.toUpperCase()} TO CLIPBOARD.`
+          : 'Copy unavailable — long-press text to copy.'
+      );
     } catch {
       setStatusNote('Copy unavailable — long-press text to copy.');
     }
@@ -2307,7 +2328,7 @@ export const SaarApp: React.FC = () => {
               Open Kshan Sync
             </button>
             <button className="saar-btn" onClick={syncCloudHook}>
-              Cloud Sync Hook
+              Sync to Cloud Drive
             </button>
             <button className="saar-btn saar-btn-danger" onClick={handleClearVault}>
               Clear Vault
