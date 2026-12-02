@@ -1,0 +1,258 @@
+/* === SAAR v12 PATCH: WebView Fonts, Safe-Area Header, Fold Scaling, Lever & Folio === */
+/* Append this file's contents to the bottom of saar/src/app/saarTheme.css */
+
+:root {
+  --font-serif: 'EB Garamond', Garamond, 'Times New Roman', serif;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+body, .saar-shell {
+  font-family: var(--font-sans);
+  font-synthesis-weight: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.saar-shell {
+  width: 100%;
+  max-width: 100%;
+  min-height: 100dvh;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 10px);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 14px);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 14px);
+  box-sizing: border-box;
+  overflow-x: hidden;
+}
+
+/* Top Bar & Non-Shrinking Logo */
+.saar-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  width: 100%;
+  padding: 6px 0 12px;
+  border-bottom: 1px solid rgba(34, 30, 26, 0.12);
+}
+
+.saar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  min-width: max-content;
+}
+
+.saar-logo-mark {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  flex-shrink: 0;
+}
+
+.saar-wordmark {
+  font-family: var(--font-serif);
+  font-size: 1.65rem;
+  line-height: 1;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.saar-subtitle {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  opacity: 0.68;
+}
+
+.saar-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+/* Dieter Rams Braun Dot Matrix */
+.saar-braun-matrix {
+  display: grid;
+  grid-template-columns: repeat(6, 4px);
+  gap: 4px;
+  flex-shrink: 0;
+  opacity: 0.35;
+}
+.saar-braun-matrix span {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #221e1a;
+}
+
+/* Explicit Pocket vs Console Layout */
+.saar-shell[data-form-factor="pocket"] .saar-atelier {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.saar-shell[data-form-factor="console"] .saar-atelier {
+  display: grid;
+  grid-template-columns: minmax(340px, 410px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+/* 2-Position Record / Import Flip Lever */
+.saar-lever-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: #e6e0d5;
+  border: 1px solid rgba(34, 30, 26, 0.18);
+  border-radius: 10px;
+  padding: 6px 12px;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.08);
+  cursor: pointer;
+  user-select: none;
+}
+
+.saar-lever-track {
+  position: relative;
+  width: 24px;
+  height: 44px;
+  border-radius: 12px;
+  background: #23201d;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.65);
+}
+
+.saar-lever-stalk {
+  position: absolute;
+  left: 3px;
+  width: 18px;
+  height: 20px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, #f3efe8 0%, #bfb8aa 100%);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
+  transition: top 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.saar-lever-switch[data-pos="record"] .saar-lever-stalk { top: 3px; }
+.saar-lever-switch[data-pos="import"] .saar-lever-stalk { top: 21px; }
+
+.saar-lever-labels {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+}
+.saar-lever-labels .is-selected {
+  color: #bd4629;
+  font-weight: 700;
+}
+
+/* 3-Sheet Folio Reader */
+.saar-folio {
+  background: #fbf8f1;
+  border: 1px solid rgba(34, 30, 26, 0.14);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 360px;
+  box-shadow: 0 4px 16px rgba(24, 20, 16, 0.06);
+}
+
+.saar-folio--console {
+  box-shadow:
+    inset 14px 0 18px -14px rgba(34, 28, 20, 0.16),
+    0 6px 20px rgba(24, 20, 16, 0.07);
+}
+
+.saar-folio-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(34, 30, 26, 0.1);
+}
+
+.saar-folio-sheets {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.saar-folio-tab {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #5b5349;
+  cursor: pointer;
+}
+.saar-folio-tab.is-active {
+  background: #23201d;
+  color: #fbf8f1;
+}
+.saar-folio-num {
+  opacity: 0.6;
+  margin-right: 5px;
+}
+
+.saar-folio-page {
+  flex: 1;
+  padding: 18px 20px;
+  font-family: var(--font-serif);
+  font-size: 1.12rem;
+  line-height: 1.65;
+  color: #23201d;
+  white-space: pre-wrap;
+}
+.saar-folio-page.is-scroll {
+  max-height: 58vh;
+  overflow-y: auto;
+}
+
+.saar-folio-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-top: 1px solid rgba(34, 30, 26, 0.1);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+}
+
+.saar-folio-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.saar-step-btn, .saar-micro-toggle {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(34, 30, 26, 0.2);
+  background: #f1ece1;
+  color: #23201d;
+  cursor: pointer;
+}
+.saar-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
