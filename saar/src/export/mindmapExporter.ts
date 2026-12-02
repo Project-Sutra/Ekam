@@ -87,7 +87,6 @@ function escapeXml(text: string): string {
     .replace(/'/g, '&apos;');
 }
 
-// 1. Open Standard: FreeMind XML (.mm) — works in FreeMind, Freeplane, XMind, MindMeister, Sutramandal
 function renderFreeMindNode(node: MindmapNode, depth: number): string {
   const indent = '  '.repeat(depth);
   const posAttr = depth === 2 && node.side ? ` POSITION="${node.side}"` : '';
@@ -115,7 +114,6 @@ export function exportFreeMindMm(doc: SutramandalExportDoc): string {
   return `<map version="1.0.1">\n${renderFreeMindNode(doc.root, 1)}\n</map>\n`;
 }
 
-// 2. Open Standard: OPML 2.0 (.opml) — universal outline/mindmap interchange
 function renderOpmlNode(node: MindmapNode, depth: number): string {
   const indent = '  '.repeat(depth);
   const noteAttr = node.note ? ` _note="${escapeXml(node.note)}"` : '';
@@ -143,7 +141,19 @@ export function exportOpml(doc: SutramandalExportDoc): string {
   ].join('\n');
 }
 
-// 3. Sutramandal Native JSON (.sutramandal.json)
 export function exportSutramandalJson(doc: SutramandalExportDoc): string {
   return JSON.stringify(doc, null, 2);
+}
+
+export function triggerTextDownload(filename: string, content: string, mimeType: string): void {
+  const safeName = filename.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = safeName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
