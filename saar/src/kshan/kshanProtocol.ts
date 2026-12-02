@@ -256,10 +256,11 @@ export function checkKshanClipDuplicate(
     if (existing.id.includes(clip.clipId)) return true;
     const existingName = existing.title.toLowerCase().replace(/\s*\(text only\)/g, '').trim();
     if (existingName === normalizedName) return true;
+    const existingDuration = (existing as AudioRecordItem & { durationSec?: number }).durationSec;
     if (
       existing.sizeBytes > 0 &&
       existing.sizeBytes === clip.sizeBytes &&
-      Math.abs((existing.durationSec || 0) - clip.durationSec) <= 1
+      (typeof existingDuration !== 'number' || Math.abs(existingDuration - clip.durationSec) <= 1)
     ) {
       return true;
     }
