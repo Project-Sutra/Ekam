@@ -1,20 +1,30 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { FormFactor } from './useFormFactor';
 
 export type FolioSheet = 'shruti' | 'smaran' | 'mannan';
 export type ReadingMode = 'folio' | 'scroll';
 
+export interface FolioRunItem {
+  id: string;
+  label: string;
+  text: string;
+  actions?: React.ReactNode;
+}
+
 interface FolioReaderProps {
-  shrutiText: string;
-  smaranText: string;
-  mannanText: string;
+  shrutiRuns: FolioRunItem[];
+  smaranRuns: FolioRunItem[];
+  mannanRuns: FolioRunItem[];
   activeSheet: FolioSheet;
   onChangeSheet: (sheet: FolioSheet) => void;
   formFactor: FormFactor;
-  headerActions?: React.ReactNode;
 }
 
-const CHARS_PER_PAGE = 1250;
+const SHEET_ORDER: { id: FolioSheet; code: string; label: string }[] = [
+  { id: 'shruti', code: '01', label: 'SHRUTI' },
+  { id: 'smaran', code: '02', label: 'SMARAN' },
+  { id: 'mannan', code: '03', label: 'MANNAN' }
+];
 
 function paginateText(text: string, charsPerPage: number): string[] {
   const cleaned = text.trim();
@@ -35,33 +45,35 @@ function paginateText(text: string, charsPerPage: number): string[] {
   return pages;
 }
 
-const SHEET_ORDER: { id: FolioSheet; code: string; label: string }[] = [
-  { id: 'shruti', code: '01', label: 'SHRUTI' },
-  { id: 'smaran', code: '02', label: 'SMARAN' },
-  { id: 'mannan', code: '03', label: 'MANNAN' }
-];
-
 export const FolioReader: React.FC<FolioReaderProps> = ({
-  shrutiText,
-  smaranText,
-  mannanText,
+  shrutiRuns,
+  smaranRuns,
+  mannanRuns,
   activeSheet,
   onChangeSheet,
-  formFactor,
-  headerActions
+  formFactor
 }) => {
   const [readingMode, setReadingMode] = useState<ReadingMode>('folio');
   const [pageIndex, setPageIndex] = useState(0);
+  const [selectedRunIdx, setSelectedRunIdx] = useState(0);
 
-  const sheetText =
+  const runs =
     activeSheet === 'shruti'
-      ? shrutiText
+      ? shrutiRuns
       : activeSheet === 'smaran'
-      ? smaranText
-      : mannanText;
+      ? smaranRuns
+      : mannanRuns;
+
+  useEffect(() => {
+    setSelectedRunIdx(0);
+    setPageIndex(0);
+  }, [activeSheet, runs.length]);
+
+  const activeRun = runs[Math.min(selectedRunIdx, Math.max(0, runs.length - 1))];
+  const sheetText = activeRun?.text || '';
 
   const pages = useMemo(
-    () => paginateText(sheetText, formFactor === 'console' ? 1600 : CHARS_PER_PAGE),
+    () => paginateText(sheetText, formFactor === 'console' ? 1450 : 950),
     [sheetText, formFactor]
   );
 
@@ -70,6 +82,7 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
 
   const selectSheet = (sheet: FolioSheet) => {
     onChangeSheet(sheet);
+    setSelectedRunIdx(0);
     setPageIndex(0);
   };
 
@@ -80,44 +93,73 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
     >
       <div className="saar-folio-bar">
         <div className="saar-folio-sheets" role="tablist">
-          {SHEET_ORDER.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              role="tab"
-              aria-selected={activeSheet === s.id}
-              className={`saar-folio-tab ${activeSheet === s.id ? 'is-active' : ''}`}
-              onClick={() => selectSheet(s.id)}
-            >
-              <span className="saar-folio-num">{s.code}</span>
-              <span>{s.label}</span>
-            </button>
-          ))}
+          {SHEET_ORDER.map((s) => {
+            const count =
+              s.id === 'shruti'
+                ? shrutiRuns.length
+                : s.id === 'smaran'
+                ? smaranRuns.length
+                : mannanRuns.length;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                role="tab"
+                aria-selected={activeSheet === s.id}
+                className={`saar-folio-tab ${activeSheet === s.id ? 'is-active' : ''}`}
+                onClick={() => selectSheet(s.id)}
+              >
+                <span className="saar-folio-num">{s.code}</span>
+                <span>{s.label}</span>
+                {count > 0 && <span className="saar-folio-badge">{count}</span>}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="saar-folio-controls">
-          <button
-            type="button"
-            className="saar-micro-toggle"
-            onClick={() =>
-              setReadingMode((m) => (m === 'folio' ? 'scroll' : 'folio'))
-            }
-            title="Switch between Folio Pages and Continuous Scroll"
-          >
-            {readingMode === 'folio' ? 'FOLIO' : 'SCROLL'}
-          </button>
-          {headerActions}
-        </div>
+        <button
+          type="button"
+          className="saar-micro-toggle"
+          onClick={() => setReadingMode((m) => (m === 'folio' ? 'scroll' : 'folio'))}
+          title="Switch between Folio Pages and Continuous Scroll"
+        >
+          {readingMode === 'folio' ? 'FOLIO' : 'SCROLL'}
+        </button>
       </div>
+
+      {activeRun && (
+        <div className="saar-folio-runbar">
+          <div className="saar-folio-runpills">
+            {runs.map((r, idx) => (
+              <button
+                key={r.id}
+                type="button"
+                className={`saar-tag ${idx === selectedRunIdx ? 'is-active' : ''}`}
+                onClick={() => {
+                  setSelectedRunIdx(idx);
+                  setPageIndex(0);
+                }}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+          {activeRun.actions && <div className="saar-run-actions">{activeRun.actions}</div>}
+        </div>
+      )}
 
       <div
         className={`saar-folio-page ${
           readingMode === 'scroll' ? 'is-scroll' : 'is-paged'
         }`}
       >
-        {!sheetText.trim() ? (
+        {!activeRun ? (
           <p className="saar-folio-empty">
-            No {activeSheet} output yet. Select a tape and run the active stage.
+            {activeSheet === 'shruti'
+              ? 'No Shruti transcript yet. Flip the lever to record or import, then tap Run Active Tape.'
+              : activeSheet === 'smaran'
+              ? 'No Smaran reflection yet. Turn the knob to SMR or use ⋯ → + Run Smaran on a transcript.'
+              : 'No Mannan synthesis linked to this tape yet. Turn the knob to MNN or use Mixer.'}
           </p>
         ) : readingMode === 'scroll' ? (
           <div className="saar-folio-body">{sheetText}</div>
@@ -137,7 +179,7 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
             ‹ Sheet
           </button>
           <span className="saar-folio-meta">
-            SHEET {SHEET_ORDER[sheetIdx].code} / 03
+            {SHEET_ORDER[sheetIdx].code} / 03
           </span>
           <button
             type="button"
