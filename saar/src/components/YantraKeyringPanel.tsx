@@ -1,129 +1,100 @@
-import React, { useState } from 'react';
-import { StorageLocation, YantraVaultPanel } from '@project-yantra/yantra-sdk';
+import React, { useEffect, useState } from 'react';
+import { VaultPanel } from '@project-yantra/yantra-sdk';
 import {
-  loadStorageLocation,
-  SAAR_APP_ID,
-  SAAR_STAGES,
-  saveStorageLocation,
-  yantraAuth,
-  yantraModelApi,
-  yantraRegistry,
-  yantraStorage,
-} from '../services/yantra';
+  getModelsForSaarStage,
+  loadStageAssignments,
+  saarAuth,
+  saarVault,
+  SaarStage,
+  saveStageAssignments,
+  StageModelAssignment,
+} from '../services/saarSdkClient';
 
-export interface YantraKeyringPanelProps {
-  onVaultChange?: () => void;
-}
+const STAGES: Array<{ key: SaarStage; label: string; hint: string }> = [
+  { key: 'shruti', label: 'Shruti (Capture & Transcription)', hint: 'Speech-to-text and audio intake' },
+  { key: 'smaran', label: 'Smaran (Structuring & Recall)', hint: 'Clean notes, tags, and summaries' },
+  { key: 'mannan', label: 'Mannan (Deep Reflection)', hint: 'Synthesis, patterns, and insights' },
+  { key: 'manthan', label: 'Manthan (Group Churn & Synthesis)', hint: 'Collaborative synthesis across shared tapes' },
+];
 
-export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({ onVaultChange }) => {
-  const [loc, setLoc] = useState<StorageLocation>(() => loadStorageLocation());
-  const [, setTick] = useState(0);
+export const YantraKeyringPanel: React.FC = () => {
+  const [assignments, setAssignments] = useState<StageModelAssignment>(loadStageAssignments);
+  const [versionTick, setVersionTick] = useState(0);
 
-  const refresh = () => {
-    setTick((t) => t + 1);
-    onVaultChange?.();
+  useEffect(() => {
+    saarVault.fetchGlobalCatalog().then(() => setVersionTick((v) => v + 1)).catch(() => {});
+  }, []);
+
+  const handleAssignModel = (stage: SaarStage, compositeValue: string) => {
+    const next: StageModelAssignment = { ...assignments };
+    if (!compositeValue) {
+      delete next[stage];
+    } else {
+      const [labId, modelId] = compositeValue.split('::');
+      next[stage] = { labId, modelId };
+    }
+    setAssignments(next);
+    saveStageAssignments(next);
   };
-
-  const handleLocChange = (next: StorageLocation) => {
-    setLoc(next);
-    saveStorageLocation(next);
-  };
-
-  const allModels = yantraRegistry.listAllModels();
-  const unlocked = yantraAuth.isUnlocked();
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* 1. Yantra Drop-In UI (Auth, Cloud Drive, Provider Keys + Live Test, Open-Ended Model Registration) */}
-      <YantraVaultPanel
-        auth={yantraAuth}
-        storage={yantraStorage}
-        registry={yantraRegistry}
-        modelApi={yantraModelApi}
-        storageLocation={loc}
-        onStorageLocationChange={handleLocChange}
-        onUnlocked={refresh}
+    <div style={{ display: 'grid', gap: '1.25rem' }}>
+      {/* Unified Account, BYOD Drive & My Vault / Shared Access */}
+      <VaultPanel
+        auth={saarAuth}
+        vaultManager={saarVault}
+        onVaultStateChange={() => setVersionTick((v) => v + 1)}
       />
 
-      {/* 2. Saar's Own Layer: Pick Any Registered Model for Each Saar Function */}
-      {unlocked && (
-        <div
-          style={{
-            border: '1px solid var(--paper-border, #d9d2c7)',
-            borderRadius: 10,
-            padding: 16,
-            background: 'var(--paper-bg, #faf8f5)',
-          }}
-        >
-          <div className="saar-deck-heading" style={{ marginBottom: 10 }}>
-            <span>Saar Function Routing (Pick Any Model per Stage)</span>
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-muted, #666)', marginBottom: 12 }}>
-            Select one or more models for each Saar stage. After changing selections, tap{' '}
-            <strong>Save Encrypted Vault</strong> above to persist.
-          </div>
+      {/* Stage-Specific Model Routing (Filtered by Active Vault & Catalog) */}
+      <section
+        key={versionTick}
+        style={{
+          padding: '1rem',
+          border: '1px solid #d6cfc7',
+          borderRadius: '10px',
+          background: '#faf6f0',
+        }}
+      >
+        <h3 style={{ marginTop: 0 }}>Stage Model Routing</h3>
+        <p style={{ marginTop: 0, fontSize: '0.9rem', color: '#5c5248' }}>
+          Assign which active model powers each stage. Only models enabled in your catalog and unlocked vault appear below.
+        </p>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {SAAR_STAGES.map((stage) => {
-              const selectedIds = yantraRegistry.getFunctionModelIds(SAAR_APP_ID, stage.id);
-              return (
-                <div
-                  key={stage.id}
-                  style={{
-                    border: '1px solid var(--paper-border, #d9d2c7)',
-                    borderRadius: 8,
-                    padding: 10,
-                  }}
+        <div style={{ display: 'grid', gap: '0.85rem' }}>
+          {STAGES.map(({ key, label, hint }) => {
+            const options = getModelsForSaarStage(key);
+            const currentVal = assignments[key]
+              ? `${assignments[key]!.labId}::${assignments[key]!.modelId}`
+              : '';
+
+            return (
+              <div key={key} style={{ display: 'grid', gap: '0.25rem' }}>
+                <label style={{ fontWeight: 600 }}>
+                  {label}
+                  <span style={{ display: 'block', fontWeight: 400, fontSize: '0.82rem', color: '#6b6055' }}>
+                    {hint}
+                  </span>
+                </label>
+                <select
+                  value={currentVal}
+                  onChange={(e) => handleAssignModel(key, e.target.value)}
+                  style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid #c7bdb2' }}
                 >
-                  <div
-                    style={{
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: 11,
-                      fontWeight: 700,
-                      marginBottom: 8,
-                    }}
-                  >
-                    {stage.label} ({selectedIds.length} selected)
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    {allModels.map((m) => {
-                      const checked = selectedIds.includes(m.id);
-                      return (
-                        <label
-                          key={m.id}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            fontSize: 12,
-                            padding: '4px 8px',
-                            borderRadius: 6,
-                            cursor: 'pointer',
-                            border: checked
-                              ? '1px solid var(--accent, #b85d3b)'
-                              : '1px solid var(--paper-border, #d9d2c7)',
-                            background: checked ? 'rgba(184, 93, 59, 0.08)' : 'transparent',
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {
-                              yantraRegistry.toggleFunctionModel(SAAR_APP_ID, stage.id, m.id);
-                              refresh();
-                            }}
-                          />
-                          <span>{m.label}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                  <option value="">-- Select Model --</option>
+                  {options.map(({ labId, labName, model }) => (
+                    <option key={`${labId}::${model.id}`} value={`${labId}::${model.id}`}>
+                      {labName} — {model.label} ({model.tier})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })}
         </div>
-      )}
+      </section>
     </div>
   );
 };
+
+export default YantraKeyringPanel;
