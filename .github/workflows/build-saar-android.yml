@@ -34,9 +34,9 @@ jobs:
         working-directory: saar
         run: |
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
+          git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
           npm install
           npm run build
-
       - name: Add & sync Capacitor Android
         working-directory: saar
         run: |
