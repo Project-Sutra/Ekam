@@ -19,7 +19,7 @@
     "capacitor-voice-recorder": "^7.0.6",
     "pdfjs-dist": "^4.10.38",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
     "@project-yantra/yantra-sdk": "git+https://github.com/Project-Yantra/yantra-sdk.git#main"
   },
   "devDependencies": {
