@@ -3,6 +3,7 @@
 declare module '@project-yantra/yantra-sdk' {
   export type AuthProvider = 'google' | 'microsoft' | 'apple' | 'local';
   export type StorageProvider = 'google-drive' | 'onedrive' | 'local';
+  export type StorageLocation = StorageProvider;
   export type VaultRole = 'owner' | 'beneficiary';
   export type ModelTier = 'high' | 'medium' | 'low';
   export type ApiProtocol = 'openai-compatible' | 'google-gemini' | 'anthropic' | 'sarvam' | 'custom';
@@ -29,6 +30,13 @@ declare module '@project-yantra/yantra-sdk' {
     tier: ModelTier;
     capabilities: Array<'chat' | 'audio' | 'transcription' | 'vision' | 'reasoning'>;
     enabled: boolean;
+  }
+
+  export interface RegistryModel extends ModelSpec {
+    labId?: string;
+    labName?: string;
+    baseUrl?: string;
+    protocol?: ApiProtocol;
   }
 
   export interface LabDefinition {
@@ -58,6 +66,19 @@ declare module '@project-yantra/yantra-sdk' {
     updatedAt: string;
   }
 
+  export interface YantraEnvelope<T = unknown> {
+    format?: string;
+    version: string;
+    sourceApp?: string;
+    createdAt: string;
+    payload: T;
+  }
+
+  export function createYantraEnvelope<T>(
+    payload: T,
+    sourceApp?: string
+  ): YantraEnvelope<T>;
+
   export interface OpenSaveOptions {
     purpose: 'key-vault' | 'invite-bundle' | 'content' | 'export';
     preferredProvider?: StorageProvider;
@@ -78,8 +99,17 @@ declare module '@project-yantra/yantra-sdk' {
   export class YantraAuth {
     constructor(config: Record<string, unknown>);
     getSession(): UserSession | null;
+    getCloudSession(provider?: unknown): UserSession | null;
+    isUnlocked(): boolean;
+    hasPasskey(): boolean;
+    unlockWithPassword(password: string): Promise<boolean>;
+    unlockWithPasskey(): Promise<boolean>;
+    registerPasskey(label?: unknown): Promise<boolean>;
+    lock(): void;
     getDefaultStorageProvider(): StorageProvider;
     signIn(provider: AuthProvider): Promise<UserSession | null>;
+    signInGoogle(): Promise<UserSession | null>;
+    signInMicrosoft(): Promise<UserSession | null>;
     handleRedirectCallback(): Promise<UserSession | null>;
     signOut(): void;
   }
