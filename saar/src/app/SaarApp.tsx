@@ -91,6 +91,7 @@ import { FolioReader, FolioRunItem, FolioSheet } from './FolioReader';
 import { KshanSyncSheet } from './KshanSyncSheet';
 import { useFormFactor } from './useFormFactor';
 import { YantraKeyringPanel } from '../components/YantraKeyringPanel';
+import { getSaarProviderKeys } from '../services/yantra';
 const mockSource = new MockKshanaClipSource();
 const cloudVault = new CommonCloudVault();
 const providerClient = new CommonProviderClient();
@@ -309,7 +310,15 @@ export const SaarApp: React.FC = () => {
     setRecSeconds(0);
     setStatusNote('RECORDING CANCELLED.');
   }
-
+  
+function getEffectiveKeys(): ByokKeys {
+    const yk = getSaarProviderKeys();
+    return {
+      sarvamApiKey: yk.sarvamApiKey || keys.sarvamApiKey.trim(),
+      googleApiKey: yk.googleApiKey || keys.googleApiKey.trim(),
+    };
+}
+  
   function getActiveApiKey(): string {
     if (family === 'sarvam') return keys.sarvamApiKey.trim();
     if (family === 'google') return keys.googleApiKey.trim();
@@ -603,6 +612,7 @@ export const SaarApp: React.FC = () => {
   async function handleRunSmaranFromShruti(shruti: ShrutiArtifact, audio: AudioRecordItem) {
     setOpenMenuId(null);
     if (isProcessing) return;
+    const effectiveKeys = getEffectiveKeys();
     const smaranExec = resolveStageExecution('smaran', family, tier, keys, stageModels);
 
     if (smaranExec.tier === 2 && !smaranExec.apiKey && !keys.googleApiKey.trim()) {
@@ -626,7 +636,7 @@ export const SaarApp: React.FC = () => {
           family: smaranExec.family,
           modelId: smaranExec.modelId,
           apiKey: smaranExec.apiKey,
-          keys
+          keys: effectiveKeys
         },
         providerClient
       );
@@ -744,6 +754,7 @@ export const SaarApp: React.FC = () => {
     const audio = vault.audios.find((a) => a.id === selectedAudioId);
     if (!audio || isProcessing) return;
 
+    const effectiveKeys = getEffectiveKeys();
     const shrutiExec = resolveStageExecution('shruti', family, tier, keys, stageModels);
     const smaranExec = resolveStageExecution('smaran', family, tier, keys, stageModels);
     const mannanExec = resolveStageExecution('mannan', family, tier, keys, stageModels);
@@ -785,7 +796,7 @@ export const SaarApp: React.FC = () => {
             family: smaranExec.family,
             modelId: smaranExec.modelId,
             apiKey: smaranExec.apiKey,
-            keys
+            keys: effectiveKeys
           },
           providerClient
         );
@@ -843,6 +854,7 @@ export const SaarApp: React.FC = () => {
       return;
     }
 
+    const effectiveKeys = getEffectiveKeys();
     const mannanExec = resolveStageExecution('mannan', family, tier, keys, stageModels);
 
     if (mannanExec.tier === 2 && !mannanExec.apiKey) {
