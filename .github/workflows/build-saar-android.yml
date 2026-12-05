@@ -33,8 +33,6 @@ jobs:
       - name: Install dependencies & build web bundle
         working-directory: saar
         run: |
-          - name: Authorize private Yantra SDK
-        run: |
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
           npm install
           npm run build
@@ -46,7 +44,6 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
-
       - name: Generate Saar Android Icons & Splash
         working-directory: saar
         run: |
