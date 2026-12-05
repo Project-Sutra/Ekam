@@ -2,11 +2,7 @@
 
 declare module '@project-yantra/yantra-sdk' {
   export type AuthProvider = 'google' | 'microsoft' | 'apple' | 'local';
-  export type StorageProvider =
-    | 'google-drive'
-    | 'onedrive'
-    | 'local'
-    | { target: string; folderName?: string; [key: string]: unknown };
+  export type StorageProvider = any;
   export type StorageLocation = StorageProvider;
   export type VaultRole = 'owner' | 'beneficiary';
   export type ModelTier = 'high' | 'medium' | 'low';
@@ -70,7 +66,7 @@ declare module '@project-yantra/yantra-sdk' {
     updatedAt: string;
   }
 
-  export interface YantraEnvelope<T = unknown> {
+  export interface YantraEnvelope<T = any> {
     format?: string;
     version: string;
     sourceApp?: string;
@@ -81,8 +77,14 @@ declare module '@project-yantra/yantra-sdk' {
     payload: T;
   }
 
-  export function createYantraEnvelope<T = unknown>(
-    payload?: T,
+  export function createYantraEnvelope<T = any>(
+    input?: {
+      sourceApp?: string;
+      targetApp?: string;
+      kind?: string;
+      title?: string;
+      payload: T;
+    } | T,
     sourceApp?: string
   ): YantraEnvelope<T>;
 
