@@ -1999,7 +1999,7 @@ export const SaarApp: React.FC = () => {
           <h2 className="saar-paper-title" style={{ marginBottom: 16 }}>
             Keys, BYOK Models &amp; Ecosystem Sync
           </h2>
-
+        
           {/* iOS Safari Standalone PWA Install Guidance */}
           {pwaEnv.isIos && !pwaEnv.isStandalone && (
             <div className="saar-ios-banner">
@@ -2009,6 +2009,11 @@ export const SaarApp: React.FC = () => {
               Safari-safe AAC/MP4 recording.
             </div>
           )}
+          {/* Yantra SDK Encrypted Keyring (BYOK + SubQ Savant + Stage Routing) */}
+          <div style={{ marginBottom: 20 }}>
+            <YantraKeyringPanel />
+          </div>
+          
 
           {/* Vault Storage RAG Card & Audio Purge */}
           <div className="saar-rag-card" style={{ marginBottom: 18 }}>
