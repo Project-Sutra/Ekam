@@ -1,7 +1,6 @@
 import {
-  CatalogModel,
   createYantraEnvelope,
-  ModelCapability,
+  RegistryModel,
   StorageLocation,
   YantraAuth,
   YantraEnvelope,
@@ -12,20 +11,16 @@ import {
 
 export const SAAR_APP_ID = 'saar';
 
-export interface SaarStageDef {
-  id: '01_shruti' | '02_smaran' | '03_mannan' | '04_translation';
-  label: string;
-  capability: ModelCapability;
-}
+export type SaarStageId = '01_shruti' | '02_smaran' | '03_mannan' | '04_translation';
 
-export const SAAR_STAGES: SaarStageDef[] = [
-  { id: '01_shruti', label: '01 · Shruti (Transcription)', capability: 'transcription' },
-  { id: '02_smaran', label: '02 · Smaran (Reflection)', capability: 'reflection' },
-  { id: '03_mannan', label: '03 · Mannan / Manthan (Synthesis)', capability: 'synthesis' },
-  { id: '04_translation', label: '04 · Translation', capability: 'translation' },
+export const SAAR_STAGES: { id: SaarStageId; label: string }[] = [
+  { id: '01_shruti', label: '01 · Shruti (Audio / Transcription)' },
+  { id: '02_smaran', label: '02 · Smaran (Reflection)' },
+  { id: '03_mannan', label: '03 · Mannan / Manthan (Synthesis)' },
+  { id: '04_translation', label: '04 · Translation' },
 ];
 
-const STORAGE_LOC_KEY = 'saar_yantra_storage_loc_v1';
+const STORAGE_LOC_KEY = 'saar_yantra_storage_loc_v2';
 
 export const yantraAuth = new YantraAuth();
 export const yantraStorage = new YantraStorage(yantraAuth);
@@ -56,9 +51,14 @@ export function saveStorageLocation(loc: StorageLocation): void {
 }
 
 /**
- * Returns the provider keys currently unlocked in YantraRegistry
- * so Saar's Shruti, Smaran, and Mannan pipelines use them automatically.
+ * Returns models assigned by the user for a Saar stage.
+ * If none are explicitly assigned yet, falls back to all registered models.
  */
+export function getModelsForSaarStage(stageId: SaarStageId): RegistryModel[] {
+  const assigned = yantraRegistry.getFunctionModels(SAAR_APP_ID, stageId);
+  return assigned.length > 0 ? assigned : yantraRegistry.listAllModels();
+}
+
 export function getSaarProviderKeys(): { sarvamApiKey: string; googleApiKey: string } {
   return {
     sarvamApiKey: yantraRegistry.getProviderKey('sarvam'),
@@ -66,33 +66,33 @@ export function getSaarProviderKeys(): { sarvamApiKey: string; googleApiKey: str
   };
 }
 
-/**
- * Returns all models enabled by the user for a given Saar stage.
- */
-export function getEnabledModelsForStage(stageId: SaarStageDef['id']): CatalogModel[] {
-  return yantraRegistry.getFunctionModels(SAAR_APP_ID, stageId);
+export async function runSaarTranscribe(
+  modelCatalogId: string,
+  audioBlob: Blob,
+  fileName?: string,
+  languageCode?: string
+): Promise<string> {
+  return yantraModelApi.transcribe({ modelCatalogId, audioBlob, fileName, languageCode });
 }
 
-/**
- * Unified text translation via YantraModelAPI.
- */
+export async function runSaarGenerate(
+  modelCatalogId: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<string> {
+  return yantraModelApi.generate({ modelCatalogId, systemPrompt, userPrompt });
+}
+
 export async function translateSaarText(
   text: string,
   targetLanguage: string,
   preferredModelId?: string
 ): Promise<string> {
-  const enabled = getEnabledModelsForStage('04_translation');
-  const modelId = preferredModelId || enabled[0]?.id || 'sarvam-translate';
-  return yantraModelApi.translate({
-    modelCatalogId: modelId,
-    text,
-    targetLanguage,
-  });
+  const candidates = getModelsForSaarStage('04_translation');
+  const modelId = preferredModelId || candidates[0]?.id || 'sarvam-translate';
+  return yantraModelApi.translate({ modelCatalogId: modelId, text, targetLanguage });
 }
 
-/**
- * Wraps any Saar artifact in a standardized YantraEnvelope for cross-app handoff (e.g., Sutramandal).
- */
 export function createSaarEnvelope<T>(
   title: string,
   kind: 'transcript' | 'reflection' | 'synthesis' | 'mindmap',
