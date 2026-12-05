@@ -7,22 +7,25 @@
   --font-mono: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-body, .saar-shell {
+html, body, .saar-shell {
   font-family: var(--font-sans);
   font-synthesis-weight: none;
   -webkit-font-smoothing: antialiased;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .saar-shell {
   width: 100%;
   max-width: 100%;
+  min-width: 0;
   min-height: 100dvh;
   padding-top: calc(env(safe-area-inset-top, 0px) + 10px);
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
-  padding-left: calc(env(safe-area-inset-left, 0px) + 14px);
-  padding-right: calc(env(safe-area-inset-right, 0px) + 14px);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 12px);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 12px);
   box-sizing: border-box;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 /* Top Bar & Non-Shrinking Logo */
@@ -31,8 +34,9 @@ body, .saar-shell {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px 14px;
+  gap: 10px 12px;
   width: 100%;
+  min-width: 0;
   padding: 6px 0 12px;
   border-bottom: 1px solid rgba(34, 30, 26, 0.12);
 }
@@ -41,8 +45,9 @@ body, .saar-shell {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex: 0 0 auto;
-  min-width: max-content;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .saar-logo-mark {
@@ -64,16 +69,18 @@ body, .saar-shell {
 .saar-subtitle {
   font-family: var(--font-mono);
   font-size: 0.62rem;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
   white-space: nowrap;
   opacity: 0.68;
 }
 
 .saar-nav {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 100%;
 }
 
@@ -97,7 +104,9 @@ body, .saar-shell {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  width: 100%;
   max-width: 640px;
+  min-width: 0;
   margin: 0 auto;
 }
 
@@ -168,6 +177,9 @@ body, .saar-shell {
   display: flex;
   flex-direction: column;
   min-height: 360px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   box-shadow: 0 4px 16px rgba(24, 20, 16, 0.06);
 }
 
@@ -190,6 +202,7 @@ body, .saar-shell {
 .saar-folio-sheets {
   display: inline-flex;
   gap: 4px;
+  flex-wrap: wrap;
 }
 
 .saar-folio-tab {
@@ -214,12 +227,15 @@ body, .saar-shell {
 
 .saar-folio-page {
   flex: 1;
-  padding: 18px 20px;
+  padding: 16px 16px;
   font-family: var(--font-serif);
-  font-size: 1.12rem;
+  font-size: 1.08rem;
   line-height: 1.65;
   color: #23201d;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
 }
 .saar-folio-page.is-scroll {
   max-height: 58vh;
@@ -230,6 +246,8 @@ body, .saar-shell {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   padding: 10px 14px;
   border-top: 1px solid rgba(34, 30, 26, 0.1);
   font-family: var(--font-mono);
