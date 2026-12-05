@@ -2,7 +2,11 @@
 
 declare module '@project-yantra/yantra-sdk' {
   export type AuthProvider = 'google' | 'microsoft' | 'apple' | 'local';
-  export type StorageProvider = 'google-drive' | 'onedrive' | 'local';
+  export type StorageProvider =
+    | 'google-drive'
+    | 'onedrive'
+    | 'local'
+    | { target: string; folderName?: string; [key: string]: unknown };
   export type StorageLocation = StorageProvider;
   export type VaultRole = 'owner' | 'beneficiary';
   export type ModelTier = 'high' | 'medium' | 'low';
@@ -70,12 +74,15 @@ declare module '@project-yantra/yantra-sdk' {
     format?: string;
     version: string;
     sourceApp?: string;
+    targetApp?: string;
+    kind?: string;
+    title?: string;
     createdAt: string;
     payload: T;
   }
 
-  export function createYantraEnvelope<T>(
-    payload: T,
+  export function createYantraEnvelope<T = unknown>(
+    payload?: T,
     sourceApp?: string
   ): YantraEnvelope<T>;
 
@@ -97,7 +104,7 @@ declare module '@project-yantra/yantra-sdk' {
   }
 
   export class YantraAuth {
-    constructor(config: Record<string, unknown>);
+    constructor(config?: Record<string, unknown>);
     getSession(): UserSession | null;
     getCloudSession(provider?: unknown): UserSession | null;
     isUnlocked(): boolean;
@@ -115,7 +122,7 @@ declare module '@project-yantra/yantra-sdk' {
   }
 
   export class ByodStorage {
-    constructor(auth: YantraAuth);
+    constructor(auth?: YantraAuth);
     openVaultOrFile(options: OpenSaveOptions): Promise<PickedFileResult>;
     saveVaultOrFile(
       data: string | Blob | ArrayBuffer,
@@ -124,8 +131,12 @@ declare module '@project-yantra/yantra-sdk' {
     ): Promise<{ fileName: string; fileId?: string; shareUrl?: string; provider: StorageProvider }>;
   }
 
+  export class YantraStorage extends ByodStorage {
+    [key: string]: any;
+  }
+
   export class VaultManager {
-    constructor(auth: YantraAuth, storage: ByodStorage, registryUrl?: string);
+    constructor(auth?: YantraAuth, storage?: ByodStorage, registryUrl?: string);
     fetchGlobalCatalog(forceRefresh?: boolean): Promise<GlobalModelCatalog>;
     getEnabledModelsForStage(
       capability?: 'chat' | 'audio' | 'transcription' | 'vision' | 'reasoning'
@@ -146,11 +157,22 @@ declare module '@project-yantra/yantra-sdk' {
       sharedFolderId: string,
       targetProvider?: StorageProvider
     ): Promise<ContentManifestItem>;
+    [key: string]: any;
+  }
+
+  export class YantraRegistry extends VaultManager {
+    [key: string]: any;
+  }
+
+  export class YantraModelAPI {
+    constructor(...args: unknown[]);
+    [key: string]: any;
   }
 
   export const VaultPanel: React.FC<{
-    auth: YantraAuth;
-    vaultManager: VaultManager;
+    auth?: YantraAuth;
+    vaultManager?: VaultManager;
     onVaultStateChange?: () => void;
+    [key: string]: any;
   }>;
 }
