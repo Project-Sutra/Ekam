@@ -1,165 +1,109 @@
 import {
-  YantraVault,
-  LocalVaultAdapter,
-  GoogleDriveVaultAdapter,
-  OneDriveVaultAdapter,
-  YantraKeyring,
-  createSubqSavantPreset,
-  buildSafeChatPayload,
-  YantraTranslator,
-  YANTRA_LANGUAGES,
-  type KeyringModelProfile,
-  type ChatCompletionInput,
-  type TranslationResponse,
-  type YantraResult,
+  CatalogModel,
+  createYantraEnvelope,
+  ModelCapability,
+  StorageLocation,
+  YantraAuth,
+  YantraEnvelope,
+  YantraModelAPI,
+  YantraRegistry,
+  YantraStorage,
 } from '@project-yantra/yantra-sdk';
 
-export const SAAR_PRODUCT_ID = 'saar';
+export const SAAR_APP_ID = 'saar';
 
-export type SaarStage = '01_shruti' | '02_smaran' | '03_mannan' | 'manthan' | 'translation';
-
-// Singleton instances for Saar
-let activeVault = new YantraVault(new LocalVaultAdapter('saar_yantra_vault'), 'YantraVault');
-export const saarKeyring = new YantraKeyring();
-export const saarTranslator = new YantraTranslator();
-
-export { YANTRA_LANGUAGES };
-
-/**
- * Switch Saar's active vault between Local, Google Drive, and OneDrive.
- */
-export function useLocalVault() {
-  activeVault = new YantraVault(new LocalVaultAdapter('saar_yantra_vault'), 'YantraVault');
-  return activeVault;
+export interface SaarStageDef {
+  id: '01_shruti' | '02_smaran' | '03_mannan' | '04_translation';
+  label: string;
+  capability: ModelCapability;
 }
 
-export function useGoogleDriveVault(getAccessToken: () => Promise<string>, folderName = 'YantraVault') {
-  activeVault = new YantraVault(new GoogleDriveVaultAdapter(getAccessToken), folderName);
-  return activeVault;
-}
+export const SAAR_STAGES: SaarStageDef[] = [
+  { id: '01_shruti', label: '01 · Shruti (Transcription)', capability: 'transcription' },
+  { id: '02_smaran', label: '02 · Smaran (Reflection)', capability: 'reflection' },
+  { id: '03_mannan', label: '03 · Mannan / Manthan (Synthesis)', capability: 'synthesis' },
+  { id: '04_translation', label: '04 · Translation', capability: 'translation' },
+];
 
-export function useOneDriveVault(getAccessToken: () => Promise<string>, folderName = 'YantraVault') {
-  activeVault = new YantraVault(new OneDriveVaultAdapter(getAccessToken), folderName);
-  return activeVault;
-}
+const STORAGE_LOC_KEY = 'saar_yantra_storage_loc_v1';
 
-export function getActiveVault(): YantraVault {
-  return activeVault;
-}
+export const yantraAuth = new YantraAuth();
+export const yantraStorage = new YantraStorage(yantraAuth);
+export const yantraRegistry = new YantraRegistry();
+export const yantraModelApi = new YantraModelAPI(yantraRegistry);
 
-/**
- * Load & decrypt the shared YantraKeyring from the active vault.
- */
-export function unlockSaarKeyring(passphrase: string) {
-  return saarKeyring.loadFromVault(activeVault, passphrase);
-}
-
-/**
- * Encrypt & sync the shared YantraKeyring back to the active vault.
- */
-export function syncSaarKeyring(passphrase: string) {
-  return saarKeyring.saveToVault(activeVault, passphrase);
-}
-
-/**
- * Pre-wires SubQ Savant (4M context) and assigns it to Saar's long-context stages
- * (03 · MANNAN and Manthan).
- */
-export function configureSubqSavantForSaar(
-  apiKey: string,
-  modelId: 'subq-savant-1.4' | 'subq-savant-latest' = 'subq-savant-1.4'
-): KeyringModelProfile {
-  const profile = createSubqSavantPreset({ apiKey, modelId });
-  saarKeyring.upsertProfile(profile);
-  saarKeyring.assignModel(SAAR_PRODUCT_ID, '03_mannan', profile.id);
-  saarKeyring.assignModel(SAAR_PRODUCT_ID, 'manthan', profile.id);
-  return profile;
-}
-
-/**
- * Resolves the assigned model profile for a given Saar stage.
- */
-export function getSaarModel(stage: SaarStage): KeyringModelProfile | undefined {
-  return saarKeyring.resolveModel(SAAR_PRODUCT_ID, stage);
-}
-
-/**
- * Runs an OpenAI-compatible / SubQ Savant chat completion for a Saar stage
- * with all profile guardrails (temperature, max_tokens, store: false) enforced.
- */
-export async function runSaarSynthesis(
-  stage: '03_mannan' | 'manthan',
-  input: ChatCompletionInput
-): Promise<YantraResult<string>> {
-  const profile = getSaarModel(stage);
-  if (!profile) {
-    return {
-      ok: false,
-      error: { code: 'MODEL_NOT_ASSIGNED', message: `No model assigned for Saar stage "${stage}".` },
-    };
-  }
-
+export function loadStorageLocation(): StorageLocation {
   try {
-    const base = profile.baseUrl.replace(/\/+$/, '');
-    const payload = buildSafeChatPayload(profile, input);
-
-    const res = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${profile.apiKey}`,
-      },
-      body: JSON.stringify(payload),
-    });
-
-    const json = await res.json();
-    if (!res.ok) {
-      return {
-        ok: false,
-        error: {
-          code: 'SYNTHESIS_FAILED',
-          message: json.error?.message || `HTTP ${res.status}`,
-          cause: json,
-        },
-      };
+    const raw = localStorage.getItem(STORAGE_LOC_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as StorageLocation;
+      if (parsed.target && parsed.folderName) return parsed;
     }
-
-    const content = json.choices?.[0]?.message?.content ?? '';
-    return { ok: true, data: String(content) };
-  } catch (cause) {
-    return {
-      ok: false,
-      error: {
-        code: 'SYNTHESIS_NETWORK_ERROR',
-        message: cause instanceof Error ? cause.message : 'Synthesis request failed.',
-        cause,
-      },
-    };
+  } catch {
+    // ignore storage read error
   }
+  return { target: 'local', folderName: 'YantraVault' };
+}
+
+export function saveStorageLocation(loc: StorageLocation): void {
+  localStorage.setItem(
+    STORAGE_LOC_KEY,
+    JSON.stringify({
+      target: loc.target,
+      folderName: loc.folderName.trim() || 'YantraVault',
+    })
+  );
 }
 
 /**
- * Translates Saar transcript or reflection text into the user's working language
- * using the model assigned to Saar's `translation` stage.
+ * Returns the provider keys currently unlocked in YantraRegistry
+ * so Saar's Shruti, Smaran, and Mannan pipelines use them automatically.
+ */
+export function getSaarProviderKeys(): { sarvamApiKey: string; googleApiKey: string } {
+  return {
+    sarvamApiKey: yantraRegistry.getProviderKey('sarvam'),
+    googleApiKey: yantraRegistry.getProviderKey('gemini'),
+  };
+}
+
+/**
+ * Returns all models enabled by the user for a given Saar stage.
+ */
+export function getEnabledModelsForStage(stageId: SaarStageDef['id']): CatalogModel[] {
+  return yantraRegistry.getFunctionModels(SAAR_APP_ID, stageId);
+}
+
+/**
+ * Unified text translation via YantraModelAPI.
  */
 export async function translateSaarText(
   text: string,
   targetLanguage: string,
-  sourceLanguage?: string
-): Promise<YantraResult<TranslationResponse>> {
-  const profile = getSaarModel('translation');
-  if (!profile) {
-    return {
-      ok: false,
-      error: { code: 'TRANSLATION_MODEL_NOT_ASSIGNED', message: 'No model assigned for Saar translation.' },
-    };
-  }
-
-  return saarTranslator.translate(profile, {
+  preferredModelId?: string
+): Promise<string> {
+  const enabled = getEnabledModelsForStage('04_translation');
+  const modelId = preferredModelId || enabled[0]?.id || 'sarvam-translate';
+  return yantraModelApi.translate({
+    modelCatalogId: modelId,
     text,
     targetLanguage,
-    sourceLanguage,
-    preserveFormatting: true,
-    domainHint: 'spoken reflection transcript',
+  });
+}
+
+/**
+ * Wraps any Saar artifact in a standardized YantraEnvelope for cross-app handoff (e.g., Sutramandal).
+ */
+export function createSaarEnvelope<T>(
+  title: string,
+  kind: 'transcript' | 'reflection' | 'synthesis' | 'mindmap',
+  payload: T,
+  targetApp = 'sutramandal'
+): YantraEnvelope<T> {
+  return createYantraEnvelope({
+    sourceApp: SAAR_APP_ID,
+    targetApp,
+    kind,
+    title,
+    payload,
   });
 }
