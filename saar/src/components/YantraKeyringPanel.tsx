@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { VaultPanel } from '@project-yantra/yantra-sdk';
+import { ModelSpec, VaultPanel } from '@project-yantra/yantra-sdk';
 import {
   getModelsForSaarStage,
   loadStageAssignments,
@@ -10,6 +10,16 @@ import {
   StageModelAssignment,
 } from '../services/saarSdkClient';
 
+export interface YantraKeyringPanelProps {
+  onVaultChange?: () => void;
+}
+
+interface StageOptionItem {
+  labId: string;
+  labName: string;
+  model: ModelSpec;
+}
+
 const STAGES: Array<{ key: SaarStage; label: string; hint: string }> = [
   { key: 'shruti', label: 'Shruti (Capture & Transcription)', hint: 'Speech-to-text and audio intake' },
   { key: 'smaran', label: 'Smaran (Structuring & Recall)', hint: 'Clean notes, tags, and summaries' },
@@ -17,12 +27,15 @@ const STAGES: Array<{ key: SaarStage; label: string; hint: string }> = [
   { key: 'manthan', label: 'Manthan (Group Churn & Synthesis)', hint: 'Collaborative synthesis across shared tapes' },
 ];
 
-export const YantraKeyringPanel: React.FC = () => {
+export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({ onVaultChange }) => {
   const [assignments, setAssignments] = useState<StageModelAssignment>(loadStageAssignments);
   const [versionTick, setVersionTick] = useState(0);
 
   useEffect(() => {
-    saarVault.fetchGlobalCatalog().then(() => setVersionTick((v) => v + 1)).catch(() => {});
+    saarVault
+      .fetchGlobalCatalog()
+      .then(() => setVersionTick((v: number) => v + 1))
+      .catch(() => {});
   }, []);
 
   const handleAssignModel = (stage: SaarStage, compositeValue: string) => {
@@ -35,18 +48,20 @@ export const YantraKeyringPanel: React.FC = () => {
     }
     setAssignments(next);
     saveStageAssignments(next);
+    onVaultChange?.();
   };
 
   return (
     <div style={{ display: 'grid', gap: '1.25rem' }}>
-      {/* Unified Account, BYOD Drive & My Vault / Shared Access */}
       <VaultPanel
         auth={saarAuth}
         vaultManager={saarVault}
-        onVaultStateChange={() => setVersionTick((v) => v + 1)}
+        onVaultStateChange={() => {
+          setVersionTick((v: number) => v + 1);
+          onVaultChange?.();
+        }}
       />
 
-      {/* Stage-Specific Model Routing (Filtered by Active Vault & Catalog) */}
       <section
         key={versionTick}
         style={{
@@ -63,7 +78,7 @@ export const YantraKeyringPanel: React.FC = () => {
 
         <div style={{ display: 'grid', gap: '0.85rem' }}>
           {STAGES.map(({ key, label, hint }) => {
-            const options = getModelsForSaarStage(key);
+            const options: StageOptionItem[] = getModelsForSaarStage(key);
             const currentVal = assignments[key]
               ? `${assignments[key]!.labId}::${assignments[key]!.modelId}`
               : '';
@@ -78,11 +93,13 @@ export const YantraKeyringPanel: React.FC = () => {
                 </label>
                 <select
                   value={currentVal}
-                  onChange={(e) => handleAssignModel(key, e.target.value)}
+                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                    handleAssignModel(key, e.target.value)
+                  }
                   style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid #c7bdb2' }}
                 >
                   <option value="">-- Select Model --</option>
-                  {options.map(({ labId, labName, model }) => (
+                  {options.map(({ labId, labName, model }: StageOptionItem) => (
                     <option key={`${labId}::${model.id}`} value={`${labId}::${model.id}`}>
                       {labName} — {model.label} ({model.tier})
                     </option>
