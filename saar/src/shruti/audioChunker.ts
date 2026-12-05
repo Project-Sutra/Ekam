@@ -1,9 +1,21 @@
 /**
- * Decodes any browser-supported audio (WAV, MP3, M4A, OGG, etc.) via Web Audio API,
+ * Decodes any browser-supported audio (WAV, MP3, M4A, OGG, WebM, etc.) via Web Audio API,
  * downsamples to 16 kHz mono 16-bit PCM WAV (recommended by Sarvam AI),
- * and splits into <= 28-second chunks so multi-minute recordings work seamlessly
+ * and splits into <= 25-second overlapping chunks so multi-minute recordings work seamlessly
  * with Sarvam's 30-second synchronous REST API.
  */
+
+export interface SarvamAudioChunk {
+  wavBlob: Blob;
+  startSec: number;
+  endSec: number;
+}
+
+export interface SarvamChunkPlan {
+  chunks: SarvamAudioChunk[];
+  totalDurationSec: number;
+  isShortClip: boolean;
+}
 
 function writeAscii(view: DataView, offset: number, str: string) {
   for (let i = 0; i < str.length; i++) {
@@ -73,10 +85,95 @@ function mixToMonoAndDownsample(audioBuffer: AudioBuffer, targetRate: number): F
   return out;
 }
 
+export async function splitAudioBlobForSarvam(
+  audioBlob: Blob,
+  chunkDurationSec = 25,
+  overlapSec = 1.5,
+  onProgress?: (msg: string) => void
+): Promise<SarvamChunkPlan> {
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+
+  if (!AudioCtx) {
+    return {
+      chunks: [{ wavBlob: audioBlob, startSec: 0, endSec: 0 }],
+      totalDurationSec: 0,
+      isShortClip: true
+    };
+  }
+
+  onProgress?.('SARVAM: Decoding audio for 25s chunking...');
+  const arrayBuffer = await audioBlob.arrayBuffer();
+  const ctx = new AudioCtx();
+
+  try {
+    const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    const totalDurationSec = decoded.duration;
+    const targetRate = 16000;
+    const mono16k = mixToMonoAndDownsample(decoded, targetRate);
+
+    if (totalDurationSec <= chunkDurationSec) {
+      return {
+        chunks: [
+          {
+            wavBlob: encodeMonoPcmWav(mono16k, targetRate),
+            startSec: 0,
+            endSec: totalDurationSec
+          }
+        ],
+        totalDurationSec,
+        isShortClip: true
+      };
+    }
+
+    const safeChunkSec = Math.max(5, Math.min(chunkDurationSec, 28));
+    const safeOverlapSec = Math.max(0, Math.min(overlapSec, safeChunkSec / 3));
+    const stepSamples = Math.floor((safeChunkSec - safeOverlapSec) * targetRate);
+    const windowSamples = Math.floor(safeChunkSec * targetRate);
+    const minTailSamples = Math.floor(0.35 * targetRate);
+
+    const chunks: SarvamAudioChunk[] = [];
+    for (let start = 0; start < mono16k.length; start += stepSamples) {
+      const end = Math.min(start + windowSamples, mono16k.length);
+      const slice = mono16k.subarray(start, end);
+
+      if (slice.length < minTailSamples && chunks.length > 0) {
+        break;
+      }
+
+      chunks.push({
+        wavBlob: encodeMonoPcmWav(slice, targetRate),
+        startSec: start / targetRate,
+        endSec: end / targetRate
+      });
+
+      if (end >= mono16k.length) {
+        break;
+      }
+    }
+
+    return {
+      chunks,
+      totalDurationSec,
+      isShortClip: chunks.length <= 1
+    };
+  } catch {
+    // Fallback if browser cannot decode a non-standard container
+    return {
+      chunks: [{ wavBlob: audioBlob, startSec: 0, endSec: 0 }],
+      totalDurationSec: 0,
+      isShortClip: true
+    };
+  } finally {
+    await ctx.close().catch(() => {});
+  }
+}
+
 export async function splitBase64AudioForSarvam(
   base64: string,
   mimeType: string,
-  chunkDurationSec = 28
+  chunkDurationSec = 25
 ): Promise<{ chunks: Blob[]; totalDurationSec: number }> {
   const binary = atob(base64);
   const len = binary.length;
@@ -85,41 +182,14 @@ export async function splitBase64AudioForSarvam(
     bytes[i] = binary.charCodeAt(i);
   }
 
-  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) {
-    return {
-      chunks: [new Blob([bytes], { type: mimeType })],
-      totalDurationSec: 0
-    };
-  }
+  const plan = await splitAudioBlobForSarvam(
+    new Blob([bytes], { type: mimeType }),
+    chunkDurationSec,
+    1.5
+  );
 
-  const ctx = new AudioCtx();
-  try {
-    const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
-    const totalDurationSec = decoded.duration;
-
-    // If already <= 29s, send as-is without re-encoding
-    if (totalDurationSec <= 29) {
-      return {
-        chunks: [new Blob([bytes], { type: mimeType })],
-        totalDurationSec
-      };
-    }
-
-    const targetRate = 16000;
-    const mono16k = mixToMonoAndDownsample(decoded, targetRate);
-    const samplesPerChunk = chunkDurationSec * targetRate;
-    const chunks: Blob[] = [];
-
-    for (let start = 0; start < mono16k.length; start += samplesPerChunk) {
-      const slice = mono16k.subarray(start, Math.min(start + samplesPerChunk, mono16k.length));
-      // Skip tiny trailing silence (< 0.25s)
-      if (slice.length < targetRate * 0.25 && chunks.length > 0) break;
-      chunks.push(encodeMonoPcmWav(slice, targetRate));
-    }
-
-    return { chunks, totalDurationSec };
-  } finally {
-    await ctx.close().catch(() => {});
-  }
+  return {
+    chunks: plan.chunks.map((c) => c.wavBlob),
+    totalDurationSec: plan.totalDurationSec
+  };
 }

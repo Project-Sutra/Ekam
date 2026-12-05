@@ -1,6 +1,7 @@
 import { resolveAudioPlaybackUrl } from '../common/localStore';
 import { decodeTo16kMonoFloat32, prepareAudioChunks } from '../ingest/audioOptimizer';
 import { AudioRecordItem, LadderTier, ModelFamily, ShrutiArtifact } from '../types/saar';
+import { splitAudioBlobForSarvam } from './audioChunker';
 import {
   formatSpeakerTurns,
   normalizeSpeakerLabel,
@@ -26,6 +27,8 @@ export type DiarizedShrutiArtifact = ShrutiArtifact & {
 
 const SARVAM_STT_URL = 'https://api.sarvam.ai/speech-to-text';
 const SARVAM_CONCURRENCY = 3;
+const SARVAM_CHUNK_SEC = 25;
+const SARVAM_OVERLAP_SEC = 1.5;
 
 async function fetchAudioBlob(audio: AudioRecordItem): Promise<Blob> {
   const url = await resolveAudioPlaybackUrl(audio);
@@ -119,13 +122,18 @@ async function runSarvamParallel(
   diarize: boolean,
   onProgress?: (msg: string) => void
 ): Promise<{ transcript: string; label: string }> {
-  const plan = await prepareAudioChunks(audioBlob, onProgress);
+  const plan = await splitAudioBlobForSarvam(
+    audioBlob,
+    SARVAM_CHUNK_SEC,
+    SARVAM_OVERLAP_SEC,
+    onProgress
+  );
   const langCode = mapSarvamLanguage(languageHint);
   const total = plan.chunks.length;
 
   if (plan.isShortClip) {
     onProgress?.(
-      `SARVAM: Fast-path (${Math.round(plan.durationSec)}s)${diarize ? ' · Samwad speakers' : ''}...`
+      `SARVAM: Fast-path (${Math.round(plan.totalDurationSec)}s)${diarize ? ' · Samwad speakers' : ''}...`
     );
     const single = await callSarvamSingleChunk(plan.chunks[0].wavBlob, apiKey, langCode, diarize);
     return {
@@ -134,12 +142,12 @@ async function runSarvamParallel(
     };
   }
 
-  // Bounded 3-worker parallel execution for long recordings
+  // Bounded 3-worker parallel execution for long recordings (<= 25s chunks)
   const results = new Array<SarvamChunkResult>(total);
   let nextIdx = 0;
   let completed = 0;
 
-  onProgress?.(`SARVAM: Dispatching ${total} chunks (${SARVAM_CONCURRENCY}x parallel)...`);
+  onProgress?.(`SARVAM: Dispatching ${total} chunks (${SARVAM_CONCURRENCY}x parallel, 25s)...`);
 
   async function worker() {
     while (true) {
