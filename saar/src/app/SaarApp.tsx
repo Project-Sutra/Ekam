@@ -1,19 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import './saarTheme.css';
-import { CommonCloudVault } from '../common/cloudVault';
 import { exportArtifactFormatted, ExportFormat } from '../common/exportFormats';
 import {
-  ByokKeys,
   clearVaultState,
   deleteAudioFileFromDisk,
   EMPTY_VAULT_STATE,
-  loadByokKeys,
   loadVaultState,
   resolveAudioPlaybackUrl,
-  saveByokKeys,
   saveVaultState
 } from '../common/localStore';
-import { CommonProviderClient } from '../common/providerClient';
 import {
   DEFAULT_VAULT_CAP_MB,
   evaluateKshanStorageRag,
@@ -43,15 +38,11 @@ import {
 } from '../ingest/voiceRecorder';
 import { KshanManifest, probeKshanDevice } from '../kshan/kshanProtocol';
 import { MockKshanaClipSource } from '../kshana/mockClips';
-import { runMannanSynthesis } from '../mannan/mannanEngine';
-import { runLiveNotebookMix } from '../mannan/notebookMixer';
 import { DiarizedShrutiArtifact, runShruti, WhisperModelSize } from '../shruti/shrutiEngine';
 import { applySpeakerMap, extractSpeakersFromTranscript } from '../shruti/speakerUtils';
 import {
   AudioRecordItem,
-  LadderTier,
   MannanSynthesis,
-  ModelFamily,
   PdfSourceItem,
   PostureMode,
   SaarVaultState,
@@ -59,24 +50,13 @@ import {
   SmaranArtifact
 } from '../types/saar';
 import {
-  backupVaultToGoogleDrive,
   buildVaultBackupJson,
   EcosystemSyncConfig,
   handoffToSutramandal,
   loadEcosystemSyncConfig,
   mergeVaultBackupJson,
-  restoreVaultFromGoogleDrive,
   saveEcosystemSyncConfig
 } from '../common/ecosystemSync';
-import {
-  DEFAULT_PER_STAGE_CONFIG,
-  loadPerStageModelConfig,
-  MODEL_CATALOG,
-  PerStageModelConfig,
-  resolveStageExecution,
-  runSmaranResilient,
-  savePerStageModelConfig
-} from '../common/modelCatalog';
 import {
   detectPwaEnvironment,
   registerSaarPwaServiceWorker,
@@ -91,10 +71,15 @@ import { FolioReader, FolioRunItem, FolioSheet } from './FolioReader';
 import { KshanSyncSheet } from './KshanSyncSheet';
 import { useFormFactor } from './useFormFactor';
 import { YantraKeyringPanel } from '../components/YantraKeyringPanel';
-import { getSaarProviderKeys } from '../services/yantra';
+import {
+  getModelsForSaarStage,
+  runSaarGenerate,
+  runSaarTranscribe,
+  yantraAuth,
+  yantraRegistry
+} from '../services/yantra';
+
 const mockSource = new MockKshanaClipSource();
-const cloudVault = new CommonCloudVault();
-const providerClient = new CommonProviderClient();
 
 type ActiveTab = 'vault' | 'manthan' | 'settings';
 type RunMode = 'shruti_only' | 'shruti_smaran' | 'all_3';
@@ -121,7 +106,13 @@ export const SaarApp: React.FC = () => {
   const [captureMode, setCaptureMode] = useState<CaptureMode>('record');
   const [activeSheet, setActiveSheet] = useState<FolioSheet>('shruti');
   const [vault, setVault] = useState<SaarVaultState>(EMPTY_VAULT_STATE);
-  const [keys, setKeys] = useState<ByokKeys>({ googleApiKey: '', sarvamApiKey: '' });
+  const [, setYantraTick] = useState<number>(0);
+
+  // Yantra-driven per-stage model selections
+  const [shrutiModelId, setShrutiModelId] = useState<string>('');
+  const [smaranModelId, setSmaranModelId] = useState<string>('');
+  const [mannanModelId, setMannanModelId] = useState<string>('');
+
   const [vaultCapMb, setVaultCapMb] = useState<number>(() => loadVaultCapMb());
   const [vaultRag, setVaultRag] = useState<StorageRagStatus>(() => ({
     level: 'green',
@@ -135,14 +126,10 @@ export const SaarApp: React.FC = () => {
   const [kshanManifest, setKshanManifest] = useState<KshanManifest | null>(null);
   const [isKshanSyncOpen, setIsKshanSyncOpen] = useState<boolean>(false);
   const [pushedManifest, setPushedManifest] = useState<KshanManifest | null>(null);
-  const [stageModels, setStageModels] = useState<PerStageModelConfig>(() =>
-    loadPerStageModelConfig()
-  );
   const [ecosystemCfg, setEcosystemCfg] = useState<EcosystemSyncConfig>(() =>
     loadEcosystemSyncConfig()
   );
   const [customLogoUrl, setCustomLogoUrl] = useState<string>(() => loadCustomLogoUrl());
-  const [isDriveSyncing, setIsDriveSyncing] = useState<boolean>(false);
   const pwaEnv = detectPwaEnvironment();
 
   const [selectedAudioId, setSelectedAudioId] = useState<string>('');
@@ -151,16 +138,12 @@ export const SaarApp: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
   const [recSeconds, setRecSeconds] = useState<number>(0);
-  const [tier, setTier] = useState<LadderTier>(2);
-  // Default posture to 'auto' so Saar classifies Swayam / Samwad / Vyakhya automatically
   const [postureSelection, setPostureSelection] = useState<PostureSelection>('auto');
-  const [family, setFamily] = useState<ModelFamily>('sarvam');
   const [languageHint, setLanguageHint] = useState<string>('auto');
   const [whisperModel, setWhisperModel] = useState<WhisperModelSize>('base');
   const [vyakhyaDiarize, setVyakhyaDiarize] = useState<boolean>(false);
   const [mixMode, setMixMode] = useState<'new' | 'existing'>('new');
   const [targetMannanId, setTargetMannanId] = useState<string>('');
-  // Default rotary knob detent to 'shruti_smaran' so running a tape produces Shruti + Smaran together
   const [runMode, setRunMode] = useState<RunMode>('shruti_smaran');
   const [isMixing, setIsMixing] = useState<boolean>(false);
   const [selectedShrutiIds, setSelectedShrutiIds] = useState<string[]>([]);
@@ -171,22 +154,31 @@ export const SaarApp: React.FC = () => {
     'READY — Flip lever to REC/IMP or open Kshan Sync.'
   );
 
+  // Available models from Yantra Registry for each Saar stage
+  const shrutiModels = getModelsForSaarStage('01_shruti');
+  const smaranModels = getModelsForSaarStage('02_smaran');
+  const mannanModels = getModelsForSaarStage('03_mannan');
+
+  const activeShrutiModelId =
+    shrutiModels.some((m) => m.id === shrutiModelId) ? shrutiModelId : shrutiModels[0]?.id || '';
+  const activeSmaranModelId =
+    smaranModels.some((m) => m.id === smaranModelId) ? smaranModelId : smaranModels[0]?.id || '';
+  const activeMannanModelId =
+    mannanModels.some((m) => m.id === mannanModelId) ? mannanModelId : mannanModels[0]?.id || '';
+
+  const activeShrutiModel = yantraRegistry.getModel(activeShrutiModelId);
+  const activeMannanModel = yantraRegistry.getModel(activeMannanModelId);
+
   useEffect(() => {
     loadVaultState().then((loaded) => {
       setVault(loaded);
       if (loaded.audios[0]) setSelectedAudioId(loaded.audios[0].id);
       if (loaded.mannans[0]) setTargetMannanId(loaded.mannans[0].id);
     });
-    loadByokKeys().then((loadedKeys) => {
-      setKeys(loadedKeys);
-    });
-    // Register offline PWA service worker on web/iOS Safari
     registerSaarPwaServiceWorker();
-    // Zero-config background Kshan probe on startup
     probeKshanDevice(false).then((m) => setKshanManifest(m));
   }, []);
 
-  // Listen for incoming Kshan push events and open the exact same KshanSyncSheet UI
   useEffect(() => {
     const handleKshanPush = (e: Event) => {
       const detail = (e as CustomEvent<KshanManifest>).detail;
@@ -310,29 +302,13 @@ export const SaarApp: React.FC = () => {
     setRecSeconds(0);
     setStatusNote('RECORDING CANCELLED.');
   }
-  
-function getEffectiveKeys(): ByokKeys {
-    const yk = getSaarProviderKeys();
-    return {
-      sarvamApiKey: yk.sarvamApiKey || keys.sarvamApiKey.trim(),
-      googleApiKey: yk.googleApiKey || keys.googleApiKey.trim(),
-    };
-}
-  
-  function getActiveApiKey(): string {
-    if (family === 'sarvam') return keys.sarvamApiKey.trim();
-    if (family === 'google') return keys.googleApiKey.trim();
-    return keys.googleApiKey.trim();
-  }
 
-  async function handleSaveKeys() {
-    await saveByokKeys(keys);
-    savePerStageModelConfig(stageModels);
+  async function handleSaveSettings() {
     saveEcosystemSyncConfig(ecosystemCfg);
     saveCustomLogoUrl(customLogoUrl);
     const savedCap = saveVaultCapMb(vaultCapMb);
     setVaultCapMb(savedCap);
-    setStatusNote(`SETTINGS SAVED (VAULT CAP: ${savedCap} MB).`);
+    setStatusNote(`SAAR SETTINGS SAVED (VAULT CAP: ${savedCap} MB).`);
     setActiveTab('vault');
   }
 
@@ -448,7 +424,7 @@ function getEffectiveKeys(): ByokKeys {
         return;
       }
     } catch {
-      // fall through to textarea copy fallback
+      // fall through
     }
     try {
       const ta = document.createElement('textarea');
@@ -609,44 +585,42 @@ function getEffectiveKeys(): ByokKeys {
     );
   }
 
+  async function runSmaranViaYantra(
+    shrutiText: string,
+    audio: AudioRecordItem,
+    shrutiId: string
+  ): Promise<SmaranArtifact> {
+    const model = yantraRegistry.getModel(activeSmaranModelId);
+    if (!model) throw new Error('Select a Smaran model first.');
+    const systemPrompt = `You are Saar Smaran. Distill this ${audio.posture.toUpperCase()} transcript into a clear, structured reflection with key takeaways, decisions, and open questions. Preserve nuance and Hinglish/Indic terms naturally.`;
+    const summary = await runSaarGenerate(model.id, systemPrompt, shrutiText);
+    return {
+      id: `smr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      audioId: audio.id,
+      shrutiId,
+      posture: audio.posture,
+      title: `${audio.title} · ${model.label}`,
+      summary,
+      createdAt: new Date().toISOString()
+    } as unknown as SmaranArtifact;
+  }
+
   async function handleRunSmaranFromShruti(shruti: ShrutiArtifact, audio: AudioRecordItem) {
     setOpenMenuId(null);
     if (isProcessing) return;
-    const effectiveKeys = getEffectiveKeys();
-    const smaranExec = resolveStageExecution('smaran', family, tier, keys, stageModels);
-
-    if (smaranExec.tier === 2 && !smaranExec.apiKey && !keys.googleApiKey.trim()) {
+    if (!yantraAuth.isUnlocked()) {
       setActiveTab('settings');
-      setStatusNote(`Error: Enter your ${smaranExec.family.toUpperCase()} API key in Keys.`);
+      setStatusNote('Error: Unlock Yantra Vault in Keys first.');
       return;
     }
 
     setIsProcessing(true);
     try {
-      setStatusNote(`SMARAN: Structuring from ${shruti.engineUsed}...`);
-      const resolvedShruti: ShrutiArtifact = {
-        ...shruti,
-        transcript: resolveShrutiTranscript(shruti)
-      };
-      const smaran: SmaranArtifact = await runSmaranResilient(
-        resolvedShruti,
-        {
-          tier: smaranExec.tier,
-          posture: audio.posture,
-          family: smaranExec.family,
-          modelId: smaranExec.modelId,
-          apiKey: smaranExec.apiKey,
-          keys: effectiveKeys
-        },
-        providerClient
-      );
-      const taggedSmaran: SmaranArtifact = {
-        ...smaran,
-        title: `${audio.title} · ${smaranExec.family === 'local_llama' ? 'Offline' : smaranExec.family}`
-      };
+      setStatusNote(`SMARAN: Structuring via ${yantraRegistry.getModel(activeSmaranModelId)?.label || 'Yantra'}...`);
+      const smaran = await runSmaranViaYantra(resolveShrutiTranscript(shruti), audio, shruti.id);
       const next: SaarVaultState = {
         ...vault,
-        smarans: [taggedSmaran, ...vault.smarans]
+        smarans: [smaran, ...vault.smarans]
       };
       setActiveSheet('smaran');
       await persist(next, `CREATED SMARAN FROM "${shruti.engineUsed}".`);
@@ -754,73 +728,79 @@ function getEffectiveKeys(): ByokKeys {
     const audio = vault.audios.find((a) => a.id === selectedAudioId);
     if (!audio || isProcessing) return;
 
-    const effectiveKeys = getEffectiveKeys();
-    const shrutiExec = resolveStageExecution('shruti', family, tier, keys, stageModels);
-    const smaranExec = resolveStageExecution('smaran', family, tier, keys, stageModels);
-    const mannanExec = resolveStageExecution('mannan', family, tier, keys, stageModels);
+    const shrutiModel = yantraRegistry.getModel(activeShrutiModelId);
+    if (!shrutiModel) {
+      setStatusNote('Error: No Shruti model available. Check Yantra Registry in Keys.');
+      return;
+    }
 
-    if (shrutiExec.tier === 2 && !shrutiExec.apiKey) {
+    if (shrutiModel.protocol !== 'local' && !yantraAuth.isUnlocked()) {
       setActiveTab('settings');
-      setStatusNote(`Error: Enter your ${shrutiExec.family.toUpperCase()} API key in Keys.`);
+      setStatusNote('Error: Unlock Yantra Vault in Keys to run cloud models.');
       return;
     }
 
     setIsProcessing(true);
     try {
-      const enableDiarization =
-        audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
+      let shruti: ShrutiArtifact;
 
-      const effectiveWhisperSize: WhisperModelSize =
-        shrutiExec.modelId === 'whisper-small' ? 'small' : whisperModel;
-
-      const shruti: ShrutiArtifact = await runShruti(audio, {
-        tier: shrutiExec.tier,
-        family: shrutiExec.family,
-        apiKey: shrutiExec.apiKey,
-        languageHint,
-        whisperModel: effectiveWhisperSize,
-        enableDiarization,
-        onProgress: (msg) => setStatusNote(msg)
-      });
+      if (shrutiModel.protocol === 'local') {
+        const enableDiarization =
+          audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
+        shruti = await runShruti(audio, {
+          tier: 1,
+          family: 'local_llama',
+          apiKey: '',
+          languageHint,
+          whisperModel,
+          enableDiarization,
+          onProgress: (msg) => setStatusNote(msg)
+        });
+      } else {
+        setStatusNote(`SHRUTI: Transcribing via ${shrutiModel.label}...`);
+        const url = await resolveAudioPlaybackUrl(audio);
+        if (!url) throw new Error('Audio file unavailable for transcription.');
+        const blob = await (await fetch(url)).blob();
+        const transcript = await runSaarTranscribe(
+          shrutiModel.id,
+          blob,
+          audio.title,
+          languageHint
+        );
+        shruti = {
+          id: `shr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          audioId: audio.id,
+          engineUsed: shrutiModel.label,
+          transcript,
+          createdAt: new Date().toISOString()
+        } as unknown as ShrutiArtifact;
+      }
 
       let nextSmarans = vault.smarans;
       let nextMannans = vault.mannans;
 
       if (runMode === 'shruti_smaran' || runMode === 'all_3') {
-        setStatusNote(`SMARAN: Structuring reflection (${audio.posture.toUpperCase()})...`);
-        const smaran: SmaranArtifact = await runSmaranResilient(
-          shruti,
-          {
-            tier: smaranExec.tier,
-            posture: audio.posture,
-            family: smaranExec.family,
-            modelId: smaranExec.modelId,
-            apiKey: smaranExec.apiKey,
-            keys: effectiveKeys
-          },
-          providerClient
-        );
-        const taggedSmaran: SmaranArtifact = {
-          ...smaran,
-          title: `${audio.title} · ${smaranExec.family === 'local_llama' ? 'Offline' : smaranExec.family}`
-        };
-        nextSmarans = [taggedSmaran, ...vault.smarans];
+        const smModel = yantraRegistry.getModel(activeSmaranModelId);
+        setStatusNote(`SMARAN: Structuring via ${smModel?.label || 'Yantra'}...`);
+        const smaran = await runSmaranViaYantra(shruti.transcript, audio, shruti.id);
+        nextSmarans = [smaran, ...vault.smarans];
 
         if (runMode === 'all_3') {
-          setStatusNote('MANNAN: Synthesizing essence...');
-          const mannan: MannanSynthesis = await runMannanSynthesis(
-            [taggedSmaran],
-            {
-              tier: mannanExec.tier,
-              intent: 'digest',
-              providerConfig: {
-                family: mannanExec.family,
-                modelId: mannanExec.modelId,
-                apiKey: mannanExec.apiKey
-              }
-            },
-            providerClient
+          const mnModel = yantraRegistry.getModel(activeMannanModelId);
+          if (!mnModel) throw new Error('Select a Mannan model first.');
+          setStatusNote(`MANNAN: Synthesizing via ${mnModel.label}...`);
+          const bodyMarkdown = await runSaarGenerate(
+            mnModel.id,
+            'You are Saar Mannan. Synthesize this reflection into a concise, high-signal executive digest in clean Markdown.',
+            smaran.summary
           );
+          const mannan = {
+            id: `mnn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            title: `${audio.title} · ${mnModel.label}`,
+            bodyMarkdown,
+            sourceAudioIds: [audio.id],
+            createdAt: new Date().toISOString()
+          } as unknown as MannanSynthesis;
           nextMannans = [mannan, ...vault.mannans];
           setTargetMannanId(mannan.id);
         }
@@ -854,12 +834,15 @@ function getEffectiveKeys(): ByokKeys {
       return;
     }
 
-    const effectiveKeys = getEffectiveKeys();
-    const mannanExec = resolveStageExecution('mannan', family, tier, keys, stageModels);
-
-    if (mannanExec.tier === 2 && !mannanExec.apiKey) {
+    if (!yantraAuth.isUnlocked()) {
       setActiveTab('settings');
-      setStatusNote(`Error: Enter your ${mannanExec.family.toUpperCase()} API key in Keys.`);
+      setStatusNote('Error: Unlock Yantra Vault in Keys first.');
+      return;
+    }
+
+    const mnModel = yantraRegistry.getModel(activeMannanModelId);
+    if (!mnModel) {
+      setStatusNote('Error: Select a Mannan model first.');
       return;
     }
 
@@ -867,32 +850,48 @@ function getEffectiveKeys(): ByokKeys {
     setIsMixing(true);
     try {
       setStatusNote(
-        mannanExec.tier === 2
-          ? `MANTHAN (${mannanExec.family.toUpperCase()}): ${
-              mixMode === 'existing' && existing ? 'Merging into' : 'Churning'
-            } ${chosenShrutis.length} Shruti · ${chosenSmarans.length} Smaran · ${
-              chosenPdfs.length
-            } PDF...`
-          : 'MANTHAN: Bundling offline sources...'
+        `MANTHAN (${mnModel.label}): ${
+          mixMode === 'existing' && existing ? 'Merging into' : 'Churning'
+        } ${chosenShrutis.length} Shruti · ${chosenSmarans.length} Smaran · ${
+          chosenPdfs.length
+        } PDF...`
       );
 
-      const mixed = await runLiveNotebookMix(
-        {
-          tier: mannanExec.tier,
-          targetMode: mixMode,
-          existingMannan: existing,
-          audios: [],
-          shrutis: chosenShrutis,
-          smarans: chosenSmarans,
-          pdfs: chosenPdfs,
-          providerConfig: {
-            family: mannanExec.family,
-            modelId: mannanExec.modelId,
-            apiKey: mannanExec.apiKey
-          }
-        },
-        providerClient
+      const parts: string[] = [];
+      if (mixMode === 'existing' && existing) {
+        parts.push(`=== EXISTING MANNAN (${existing.title}) ===\n${existing.bodyMarkdown}`);
+      }
+      chosenShrutis.forEach((s) => parts.push(`=== SHRUTI (${s.engineUsed}) ===\n${s.transcript}`));
+      chosenSmarans.forEach((s) => parts.push(`=== SMARAN (${s.title}) ===\n${s.summary}`));
+      chosenPdfs.forEach((p) => parts.push(`=== DOCUMENT (${p.fileName}) ===\n${p.extractedText}`));
+
+      const bodyMarkdown = await runSaarGenerate(
+        mnModel.id,
+        'You are Saar Manthan. Churn and synthesize all provided transcripts, reflections, and documents into one cohesive, deeply structured Markdown synthesis with themes, contradictions, insights, and next actions.',
+        parts.join('\n\n')
       );
+
+      const sourceAudioIds = Array.from(
+        new Set([
+          ...(mixMode === 'existing' && existing ? existing.sourceAudioIds : []),
+          ...chosenShrutis.map((s) => s.audioId),
+          ...chosenSmarans.map((s) => s.audioId)
+        ])
+      );
+
+      const mixed = {
+        id:
+          mixMode === 'existing' && existing
+            ? existing.id
+            : `mnn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title:
+          mixMode === 'existing' && existing
+            ? existing.title
+            : `Manthan · ${mnModel.label} · ${new Date().toLocaleDateString()}`,
+        bodyMarkdown,
+        sourceAudioIds,
+        createdAt: new Date().toISOString()
+      } as unknown as MannanSynthesis;
 
       const nextMannans =
         mixMode === 'existing' && existing
@@ -908,39 +907,6 @@ function getEffectiveKeys(): ByokKeys {
       setStatusNote(`Error: ${err instanceof Error ? err.message : 'Manthan synthesis failed'}`);
     } finally {
       setIsMixing(false);
-    }
-  }
-
-  async function syncCloudHook() {
-    const res = await cloudVault.pushSnapshot(vault);
-    setStatusNote(res.message);
-  }
-
-  async function handleGoogleDriveBackup() {
-    if (isDriveSyncing) return;
-    setIsDriveSyncing(true);
-    try {
-      saveEcosystemSyncConfig(ecosystemCfg);
-      const msg = await backupVaultToGoogleDrive(vault, ecosystemCfg.googleOAuthClientId);
-      setStatusNote(msg);
-    } catch (err) {
-      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Google Drive backup failed'}`);
-    } finally {
-      setIsDriveSyncing(false);
-    }
-  }
-
-  async function handleGoogleDriveRestore() {
-    if (isDriveSyncing) return;
-    setIsDriveSyncing(true);
-    try {
-      saveEcosystemSyncConfig(ecosystemCfg);
-      const res = await restoreVaultFromGoogleDrive(vault, ecosystemCfg.googleOAuthClientId);
-      await persist(res.merged, res.message);
-    } catch (err) {
-      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Google Drive restore failed'}`);
-    } finally {
-      setIsDriveSyncing(false);
     }
   }
 
@@ -1015,8 +981,8 @@ function getEffectiveKeys(): ByokKeys {
   );
   const kshanLinkState = kshanManifest?.linkState || 'disconnected';
 
-  const providerLabel =
-    family === 'sarvam' ? 'SARVAM' : family === 'google' ? 'GEMINI' : 'WHISPER';
+  const vaultProviderLabel = (activeShrutiModel?.label || 'YANTRA').toUpperCase();
+  const manthanProviderLabel = (activeMannanModel?.label || 'YANTRA').toUpperCase();
 
   function renderExportMenu(menuKey: string, title: string, content: string, stage: FolioSheet) {
     if (openMenuId !== menuKey) return null;
@@ -1226,7 +1192,6 @@ function getEffectiveKeys(): ByokKeys {
     };
   });
 
-  // All Mannan syntheses formatted for the 3D Book Folio inside Manthan
   const manthanFolioRuns: FolioRunItem[] = vault.mannans.map((m) => {
     const expKey = `exp_mn_${m.id}`;
     const moreKey = `more_mn_${m.id}`;
@@ -1293,7 +1258,6 @@ function getEffectiveKeys(): ByokKeys {
         </div>
 
         <div className="saar-topbar-right">
-          {/* Live Kshan Hardware Connection Indicator */}
           <button
             type="button"
             className={`saar-link-pill is-${kshanLinkState}`}
@@ -1343,16 +1307,42 @@ function getEffectiveKeys(): ByokKeys {
         </div>
       </header>
 
+      {/* Yantra Startup Lock Banner */}
+      {!yantraAuth.isUnlocked() && activeTab !== 'settings' && (
+        <div
+          style={{
+            padding: '10px 14px',
+            margin: '8px 16px 0',
+            borderRadius: 8,
+            background: 'rgba(184, 93, 59, 0.1)',
+            border: '1px solid #b85d3b',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            fontSize: 13
+          }}
+        >
+          <span>Yantra Vault is locked. Unlock to access your cloud keys and models.</span>
+          <button
+            type="button"
+            className="saar-btn saar-btn-terracotta saar-btn-sm"
+            onClick={() => setActiveTab('settings')}
+          >
+            Unlock Vault
+          </button>
+        </div>
+      )}
+
       {activeTab === 'vault' && (
         <div className="saar-atelier">
-          {/* LEFT / TOP: Braun-Inspired Instrument Deck + Tape Archive */}
           <aside className="saar-deck">
             <div className="saar-aperture">
               <div className="saar-aperture-top">
                 <span>
                   {getCodecBadge(activeAudio)}
                   {activeAudio ? ` · ${formatBytesCompact(activeAudio.sizeBytes)}` : ''} ·{' '}
-                  {providerLabel}
+                  {vaultProviderLabel}
                 </span>
                 <div className="saar-leds">
                   <span className="saar-led-item">
@@ -1389,7 +1379,6 @@ function getEffectiveKeys(): ByokKeys {
               </div>
             </div>
 
-            {/* Dual RAG Storage Strip (Kshan Flash + Saar Vault) */}
             <div className="saar-deck-rags">
               <div
                 className="saar-mini-rag"
@@ -1425,7 +1414,6 @@ function getEffectiveKeys(): ByokKeys {
               </div>
             </div>
 
-            {/* 3-Detent Rotary Knob + 2-Position Record/Import Flip Lever */}
             <div className="saar-instrument-row">
               <div className="saar-dial-wrap">
                 <div className="saar-dial-labels">
@@ -1547,31 +1535,62 @@ function getEffectiveKeys(): ByokKeys {
               </div>
             </div>
 
-            {/* Flush 3-Way Metallic Rocker (Provider) */}
+            {/* Yantra Registry Dynamic Model Selectors */}
             <div className="saar-rocker-group">
-              <div className="saar-rocker" role="group" aria-label="AI Engine">
-                <button
-                  type="button"
-                  className={`saar-rocker-btn ${family === 'sarvam' ? 'active' : ''}`}
-                  onClick={() => setFamily('sarvam')}
-                >
-                  Sarvam
-                </button>
-                <button
-                  type="button"
-                  className={`saar-rocker-btn ${family === 'google' ? 'active' : ''}`}
-                  onClick={() => setFamily('google')}
-                >
-                  Gemini
-                </button>
-                <button
-                  type="button"
-                  className={`saar-rocker-btn ${family === 'local_llama' ? 'active' : ''}`}
-                  onClick={() => setFamily('local_llama')}
-                >
-                  Whisper
-                </button>
+              <div className="saar-meta-strip">
+                <label style={{ width: '100%' }}>
+                  SHRUTI MODEL:{' '}
+                  <select
+                    className="saar-inline-select"
+                    value={activeShrutiModelId}
+                    onChange={(e) => setShrutiModelId(e.target.value)}
+                  >
+                    {shrutiModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
+
+              {(runMode === 'shruti_smaran' || runMode === 'all_3') && (
+                <div className="saar-meta-strip">
+                  <label style={{ width: '100%' }}>
+                    SMARAN MODEL:{' '}
+                    <select
+                      className="saar-inline-select"
+                      value={activeSmaranModelId}
+                      onChange={(e) => setSmaranModelId(e.target.value)}
+                    >
+                      {smaranModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+
+              {runMode === 'all_3' && (
+                <div className="saar-meta-strip">
+                  <label style={{ width: '100%' }}>
+                    MANNAN MODEL:{' '}
+                    <select
+                      className="saar-inline-select"
+                      value={activeMannanModelId}
+                      onChange={(e) => setMannanModelId(e.target.value)}
+                    >
+                      {mannanModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
 
               <div className="saar-meta-strip">
                 <label style={{ minWidth: 0, maxWidth: '100%' }}>
@@ -1606,11 +1625,11 @@ function getEffectiveKeys(): ByokKeys {
                 </label>
               </div>
 
-              {(family === 'local_llama' ||
+              {(activeShrutiModel?.protocol === 'local' ||
                 activeAudio?.posture === 'vyakhya' ||
                 postureSelection === 'vyakhya') && (
                 <div className="saar-meta-strip" style={{ paddingTop: 2 }}>
-                  {family === 'local_llama' && (
+                  {activeShrutiModel?.protocol === 'local' && (
                     <label style={{ minWidth: 0, maxWidth: '100%' }}>
                       WHISPER:{' '}
                       <select
@@ -1641,7 +1660,6 @@ function getEffectiveKeys(): ByokKeys {
               )}
             </div>
 
-            {/* Tape Archive */}
             <div className="saar-tapes">
               <div className="saar-deck-heading">
                 <span>Tape Archive ({vault.audios.length})</span>
@@ -1694,7 +1712,6 @@ function getEffectiveKeys(): ByokKeys {
             </div>
           </aside>
 
-          {/* RIGHT / BOTTOM: 3D Book-Fold Folio Reader */}
           <main className="saar-paper">
             {activeAudio ? (
               <>
@@ -1768,11 +1785,10 @@ function getEffectiveKeys(): ByokKeys {
 
       {activeTab === 'manthan' && (
         <div className="saar-atelier">
-          {/* LEFT / TOP: Manthan Churning Deck (mirrors Vault Fold Console) */}
           <aside className="saar-deck">
             <div className="saar-aperture">
               <div className="saar-aperture-top">
-                <span>MANTHAN CHURN · {providerLabel}</span>
+                <span>MANTHAN CHURN · {manthanProviderLabel}</span>
                 <span>
                   {selectedShrutiIds.length} SHR · {selectedSmaranIds.length} SMR ·{' '}
                   {selectedPdfIds.length} PDF
@@ -1792,28 +1808,21 @@ function getEffectiveKeys(): ByokKeys {
             </div>
 
             <div className="saar-rocker-group">
-              <div className="saar-rocker" role="group" aria-label="Manthan AI Engine">
-                <button
-                  type="button"
-                  className={`saar-rocker-btn ${family === 'sarvam' ? 'active' : ''}`}
-                  onClick={() => setFamily('sarvam')}
-                >
-                  Sarvam 105B
-                </button>
-                <button
-                  type="button"
-                  className={`saar-rocker-btn ${family === 'google' ? 'active' : ''}`}
-                  onClick={() => setFamily('google')}
-                >
-                  Gemini
-                </button>
-                <button
-                  type="button"
-                  className={`saar-rocker-btn ${family === 'local_llama' ? 'active' : ''}`}
-                  onClick={() => setFamily('local_llama')}
-                >
-                  Offline
-                </button>
+              <div className="saar-meta-strip">
+                <label style={{ width: '100%' }}>
+                  MANTHAN MODEL:{' '}
+                  <select
+                    className="saar-inline-select"
+                    value={activeMannanModelId}
+                    onChange={(e) => setMannanModelId(e.target.value)}
+                  >
+                    {mannanModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
 
               <div
@@ -1980,7 +1989,6 @@ function getEffectiveKeys(): ByokKeys {
             </div>
           </aside>
 
-          {/* RIGHT / BOTTOM: 3D Book-Fold Folio Reader for Mannan Syntheses */}
           <main className="saar-paper">
             <div className="saar-paper-head">
               <div style={{ minWidth: 0, flex: 1 }}>
@@ -2009,10 +2017,9 @@ function getEffectiveKeys(): ByokKeys {
       {activeTab === 'settings' && (
         <section className="saar-paper" style={{ maxWidth: 680 }}>
           <h2 className="saar-paper-title" style={{ marginBottom: 16 }}>
-            Keys, BYOK Models &amp; Ecosystem Sync
+            Yantra Vault &amp; Saar Settings
           </h2>
-        
-          {/* iOS Safari Standalone PWA Install Guidance */}
+
           {pwaEnv.isIos && !pwaEnv.isStandalone && (
             <div className="saar-ios-banner">
               <strong>Install Saar on iPhone / iPad:</strong> Tap Safari’s{' '}
@@ -2021,13 +2028,13 @@ function getEffectiveKeys(): ByokKeys {
               Safari-safe AAC/MP4 recording.
             </div>
           )}
-          {/* Yantra SDK Encrypted Keyring (BYOK + SubQ Savant + Stage Routing) */}
-          <div style={{ marginBottom: 20 }}>
-            <YantraKeyringPanel />
-          </div>
-          
 
-          {/* Vault Storage RAG Card & Audio Purge */}
+          {/* Yantra Drop-In Control Center + Saar Function Routing */}
+          <div style={{ marginBottom: 20 }}>
+            <YantraKeyringPanel onVaultChange={() => setYantraTick((t) => t + 1)} />
+          </div>
+
+          {/* Saar Vault Storage Health & Audio Purge */}
           <div className="saar-rag-card" style={{ marginBottom: 18 }}>
             <div className="saar-rag-top">
               <span>SAAR VAULT STORAGE HEALTH</span>
@@ -2078,178 +2085,12 @@ function getEffectiveKeys(): ByokKeys {
             />
           </label>
 
-          <label className="saar-field">
-            <span>Sarvam AI API Key (stored only on this device)</span>
-            <input
-              className="saar-input"
-              type="password"
-              value={keys.sarvamApiKey}
-              onChange={(e) => setKeys({ ...keys, sarvamApiKey: e.target.value })}
-              placeholder="Sarvam subscription key..."
-            />
-          </label>
-
-          <label className="saar-field">
-            <span>Google Gemini API Key (stored only on this device)</span>
-            <input
-              className="saar-input"
-              type="password"
-              value={keys.googleApiKey}
-              onChange={(e) => setKeys({ ...keys, googleApiKey: e.target.value })}
-              placeholder="AIza..."
-            />
-          </label>
-
-          <label className="saar-field">
-            <span>Processing Tier</span>
-            <select
-              className="saar-input"
-              value={tier}
-              onChange={(e) => setTier(Number(e.target.value) as LadderTier)}
-            >
-              <option value={2}>Tier 2 — Live BYOK (Sarvam / Gemini)</option>
-              <option value={1}>Tier 1 — Offline Mode</option>
-            </select>
-          </label>
-
-          {/* Per-Stage BYOK Model Catalog (Shruti vs Smaran vs Mannan) */}
+          {/* Local Vault Backup & Sutramandal URL */}
           <div
             className="saar-section"
             style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--paper-border)' }}
           >
-            <div className="saar-deck-heading" style={{ marginBottom: 10 }}>
-              <span>Per-Stage BYOK Model Assignment</span>
-              <button
-                type="button"
-                className="saar-btn saar-btn-sm saar-btn-ghost"
-                onClick={() => setStageModels(DEFAULT_PER_STAGE_CONFIG)}
-              >
-                Reset Defaults
-              </button>
-            </div>
-
-            <div className="saar-stage-grid">
-              {(
-                [
-                  { id: 'shruti', label: '01 · SHRUTI (TRANSCRIPTION)' },
-                  { id: 'smaran', label: '02 · SMARAN (REFLECTION)' },
-                  { id: 'mannan', label: '03 · MANNAN / MANTHAN (SYNTHESIS)' }
-                ] as const
-              ).map((st) => {
-                const cfg = stageModels[st.id];
-                const matchingCatalog = MODEL_CATALOG.filter((m) => m.stages.includes(st.id));
-                return (
-                  <div key={st.id} className="saar-stage-card">
-                    <div className="saar-stage-card-head">
-                      <span
-                        style={{
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: 10,
-                          fontWeight: 700,
-                          color: 'var(--ink)'
-                        }}
-                      >
-                        {st.label}
-                      </span>
-                      <select
-                        className="saar-inline-select"
-                        value={cfg.mode}
-                        onChange={(e) =>
-                          setStageModels({
-                            ...stageModels,
-                            [st.id]: {
-                              ...cfg,
-                              mode: e.target.value as 'deck' | 'override'
-                            }
-                          })
-                        }
-                      >
-                        <option value="deck">Follow Deck Rocker</option>
-                        <option value="override">Pinned Stage Model</option>
-                      </select>
-                    </div>
-
-                    {cfg.mode === 'override' && (
-                      <div className="saar-stage-controls">
-                        <select
-                          className="saar-input"
-                          style={{ height: 34, fontSize: 12 }}
-                          value={cfg.family}
-                          onChange={(e) =>
-                            setStageModels({
-                              ...stageModels,
-                              [st.id]: {
-                                ...cfg,
-                                family: e.target.value as ModelFamily,
-                                modelId: 'default'
-                              }
-                            })
-                          }
-                        >
-                          <option value="sarvam">Sarvam</option>
-                          <option value="google">Gemini</option>
-                          <option value="local_llama">Offline</option>
-                        </select>
-
-                        <select
-                          className="saar-input"
-                          style={{ height: 34, fontSize: 12 }}
-                          value={cfg.modelId}
-                          onChange={(e) =>
-                            setStageModels({
-                              ...stageModels,
-                              [st.id]: { ...cfg, modelId: e.target.value }
-                            })
-                          }
-                        >
-                          {matchingCatalog
-                            .filter((m) => m.family === cfg.family || m.id === 'default')
-                            .map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {m.label}
-                              </option>
-                            ))}
-                        </select>
-
-                        <input
-                          className="saar-input"
-                          style={{ height: 34, fontSize: 12, gridColumn: '1 / -1' }}
-                          value={cfg.customModelId}
-                          onChange={(e) =>
-                            setStageModels({
-                              ...stageModels,
-                              [st.id]: { ...cfg, customModelId: e.target.value }
-                            })
-                          }
-                          placeholder="Optional custom / unlisted model ID (overrides dropdown)..."
-                        />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Cloud Vault & Sutramandal Ecosystem Sync */}
-          <div
-            className="saar-section"
-            style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--paper-border)' }}
-          >
-            <div className="saar-deck-heading">Cloud Vault &amp; Sutramandal Sync</div>
-
-            <label className="saar-field">
-              <span>Google OAuth Web Client ID (for Google Drive Vault backup)</span>
-              <input
-                className="saar-input"
-                type="text"
-                value={ecosystemCfg.googleOAuthClientId}
-                onChange={(e) =>
-                  setEcosystemCfg({ ...ecosystemCfg, googleOAuthClientId: e.target.value })
-                }
-                placeholder="1004652114015-xxxx.apps.googleusercontent.com"
-              />
-            </label>
+            <div className="saar-deck-heading">Local Backup &amp; Sutramandal Handoff</div>
 
             <label className="saar-field">
               <span>Sutramandal App URL (direct mindmap handoff target)</span>
@@ -2265,22 +2106,6 @@ function getEffectiveKeys(): ByokKeys {
             </label>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-              <button
-                type="button"
-                className="saar-btn saar-btn-sm"
-                onClick={handleGoogleDriveBackup}
-                disabled={isDriveSyncing}
-              >
-                {isDriveSyncing ? 'Syncing Drive...' : '↑ Backup to Google Drive'}
-              </button>
-              <button
-                type="button"
-                className="saar-btn saar-btn-sm"
-                onClick={handleGoogleDriveRestore}
-                disabled={isDriveSyncing}
-              >
-                ↓ Restore from Drive
-              </button>
               <button
                 type="button"
                 className="saar-btn saar-btn-sm"
@@ -2300,7 +2125,7 @@ function getEffectiveKeys(): ByokKeys {
             </div>
           </div>
 
-          {/* Saar Logo Mark Customization Slot */}
+          {/* Saar Brand Emblem */}
           <div
             className="saar-section"
             style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--paper-border)' }}
@@ -2334,8 +2159,8 @@ function getEffectiveKeys(): ByokKeys {
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
-            <button className="saar-btn saar-btn-terracotta" onClick={handleSaveKeys}>
-              Save Settings
+            <button className="saar-btn saar-btn-terracotta" onClick={handleSaveSettings}>
+              Save Saar Settings
             </button>
             <button
               className="saar-btn"
@@ -2345,9 +2170,6 @@ function getEffectiveKeys(): ByokKeys {
               }}
             >
               Open Kshan Sync
-            </button>
-            <button className="saar-btn" onClick={syncCloudHook}>
-              Sync to Cloud Drive
             </button>
             <button className="saar-btn saar-btn-danger" onClick={handleClearVault}>
               Clear Vault
@@ -2381,7 +2203,6 @@ function getEffectiveKeys(): ByokKeys {
         </section>
       )}
 
-      {/* Unified Kshan Pull / Push Transfer & RAG Sheet */}
       <KshanSyncSheet
         isOpen={isKshanSyncOpen}
         onClose={() => setIsKshanSyncOpen(false)}
