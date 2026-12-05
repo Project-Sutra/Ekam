@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -35,7 +37,9 @@ jobs:
           - name: Authorize private Yantra SDK
         run: |
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
+          git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
           npm install
+          npm run build
           npx vite build --base=./
 
       - name: Setup GitHub Pages
