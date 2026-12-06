@@ -31,19 +31,22 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install & Build Saar Web Bundle
+      - name: Install dependencies
         working-directory: saar
         run: |
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
-          
           npm install
-          - name: Inspect installed yantra-sdk types
+
+      - name: Inspect installed yantra-sdk types
+        working-directory: saar
         run: |
-          ls -la saar/node_modules/@project-yantra/yantra-sdk/dist || true
-          cat saar/node_modules/@project-yantra/yantra-sdk/dist/index.d.ts || true
-          npm run build
-          npx vite build --base=./
+          ls -la node_modules/@project-yantra/yantra-sdk/dist || true
+          cat node_modules/@project-yantra/yantra-sdk/dist/index.d.ts || true
+
+      - name: Build Saar Web Bundle
+        working-directory: saar
+        run: npm run build
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
