@@ -43,10 +43,13 @@ jobs:
         run: npm run build
 
       - name: Build Saar Web Bundle
-        working-directory: saar
-        run: |
-          npx tsc --noEmit
-          npx vite build --base=./
+     working-directory: saar
+     env:
+       VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+       VITE_MICROSOFT_CLIENT_ID: ${{ vars.VITE_MICROSOFT_CLIENT_ID }}
+     run: |
+       npx tsc --noEmit
+       npx vite build --base=./
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
