@@ -42,11 +42,13 @@ jobs:
         working-directory: saar/node_modules/@project-yantra/yantra-sdk
         run: npx tsc -p tsconfig.json --declaration --emitDeclarationOnly --outDir dist
 
+      - name: Trace yantra-sdk resolution
+        working-directory: saar
+        run: npx tsc --noEmit --traceResolution | grep -E "yantra-sdk|AuthGatePanel|WorkspaceGatePanel|ModelRegistryPanel|WorkspaceConfig" | head -n 40 || true
+
       - name: Build Saar Web Bundle
         working-directory: saar
-        run: |
-          npx tsc --noEmit --traceResolution | grep -i -C 3 "yantra-sdk" || true
-          npm run build
+        run: npm run build
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
