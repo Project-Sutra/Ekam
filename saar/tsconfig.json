@@ -15,7 +15,13 @@
     "moduleDetection": "force",
     "noEmit": true,
     "jsx": "react-jsx",
-    "strict": true
+    "strict": true,
+    "baseUrl": ".",
+    "paths": {
+      "@project-yantra/yantra-sdk": [
+        "./node_modules/@project-yantra/yantra-sdk/dist/index.d.ts"
+      ]
+    }
   },
   "include": [
     "src"
