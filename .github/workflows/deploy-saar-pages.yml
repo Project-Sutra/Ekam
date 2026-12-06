@@ -40,7 +40,10 @@ jobs:
 
       - name: Build yantra-sdk dist
         working-directory: saar/node_modules/@project-yantra/yantra-sdk
-        run: npx tsc
+        run: |
+          npx tsc -p tsconfig.json --declaration --emitDeclarationOnly --outDir dist
+          find dist -maxdepth 3 -type f | sort
+          head -n 40 dist/index.d.ts
 
       - name: Build Saar Web Bundle
         working-directory: saar
