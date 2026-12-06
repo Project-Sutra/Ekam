@@ -42,7 +42,9 @@ jobs:
         working-directory: saar/node_modules/@project-yantra/yantra-sdk
         run: |
           npx tsc -p tsconfig.json --declaration --emitDeclarationOnly --outDir dist
-          grep -rnE "AuthGatePanel|WorkspaceGatePanel|ModelRegistryPanel|WorkspaceConfig" dist/ || echo "NO_MATCHES_IN_DIST"
+          cat package.json
+          echo "--- AuthGatePanel.d.ts ---"
+          cat dist/ui/AuthGatePanel.d.ts
 
       - name: Build Saar Web Bundle
         working-directory: saar
