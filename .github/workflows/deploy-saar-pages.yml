@@ -40,12 +40,7 @@ jobs:
 
       - name: Build yantra-sdk dist
         working-directory: saar/node_modules/@project-yantra/yantra-sdk
-        run: |
-          npm run build
-          echo "--- full dist/index.d.ts ---"
-          cat dist/index.d.ts
-          echo "--- WorkspaceConfig in dist/types.d.ts ---"
-          grep -n -C 8 "WorkspaceConfig" dist/types.d.ts || true
+        run: npm run build
 
       - name: Build Saar Web Bundle
         working-directory: saar
