@@ -42,6 +42,10 @@ jobs:
         working-directory: saar/node_modules/@project-yantra/yantra-sdk
         run: npm run build
 
+      - name: Find ambient yantra-sdk declarations
+        working-directory: saar
+        run: grep -rn "declare module" src/ || echo "NO_AMBIENT_DECLARATIONS"
+
       - name: Build Saar Web Bundle
         working-directory: saar
         run: npm run build
