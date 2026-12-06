@@ -41,10 +41,11 @@ jobs:
       - name: Build yantra-sdk dist
         working-directory: saar/node_modules/@project-yantra/yantra-sdk
         run: |
-          npx tsc -p tsconfig.json --declaration --emitDeclarationOnly --outDir dist
-          cat package.json
-          echo "--- AuthGatePanel.d.ts ---"
-          cat dist/ui/AuthGatePanel.d.ts
+          npm run build
+          echo "--- full dist/index.d.ts ---"
+          cat dist/index.d.ts
+          echo "--- WorkspaceConfig in dist/types.d.ts ---"
+          grep -n -C 8 "WorkspaceConfig" dist/types.d.ts || true
 
       - name: Build Saar Web Bundle
         working-directory: saar
