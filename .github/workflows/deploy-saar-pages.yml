@@ -36,9 +36,7 @@ jobs:
         run: |
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
-          - name: Refresh yantra-sdk from main
-  working-directory: saar
-  run: npm install git+https://github.com/Project-Yantra/yantra-sdk.git#main
+          
           npm install
           npm run build
           npx vite build --base=./
