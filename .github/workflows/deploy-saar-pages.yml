@@ -44,7 +44,9 @@ jobs:
 
       - name: Build Saar Web Bundle
         working-directory: saar
-        run: npm run build
+        run: |
+          npx tsc --noEmit
+          npx vite build --base=./
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
