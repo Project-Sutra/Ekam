@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { ModelSpec, VaultPanel } from '@project-yantra/yantra-sdk';
+import { ModelRegistryPanel, ModelSpec, VaultPanel } from '@project-yantra/yantra-sdk';
 import {
+  getActiveWorkspace,
   getModelsForSaarStage,
   loadStageAssignments,
   saarAuth,
@@ -12,6 +13,7 @@ import {
 
 export interface YantraKeyringPanelProps {
   onVaultChange?: () => void;
+  onSwitchWorkspace?: () => void;
 }
 
 interface StageOptionItem {
@@ -20,6 +22,8 @@ interface StageOptionItem {
   model: ModelSpec;
 }
 
+type ConsoleTab = 'keys' | 'registry' | 'routing';
+
 const STAGES: Array<{ key: SaarStage; label: string; hint: string }> = [
   { key: 'shruti', label: 'Shruti (Capture & Transcription)', hint: 'Speech-to-text and audio intake' },
   { key: 'smaran', label: 'Smaran (Structuring & Recall)', hint: 'Clean notes, tags, and summaries' },
@@ -27,7 +31,11 @@ const STAGES: Array<{ key: SaarStage; label: string; hint: string }> = [
   { key: 'manthan', label: 'Manthan (Group Churn & Synthesis)', hint: 'Collaborative synthesis across shared tapes' },
 ];
 
-export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({ onVaultChange }) => {
+export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
+  onVaultChange,
+  onSwitchWorkspace,
+}) => {
+  const [activeConsoleTab, setActiveConsoleTab] = useState<ConsoleTab>('keys');
   const [assignments, setAssignments] = useState<StageModelAssignment>(loadStageAssignments);
   const [versionTick, setVersionTick] = useState(0);
 
@@ -37,6 +45,9 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({ onVaultC
       .then(() => setVersionTick((v: number) => v + 1))
       .catch(() => {});
   }, []);
+
+  const activeWs = getActiveWorkspace();
+  const isUnlocked = saarVault.isVaultUnlocked();
 
   const handleAssignModel = (stage: SaarStage, compositeValue: string) => {
     const next: StageModelAssignment = { ...assignments };
@@ -52,64 +63,193 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({ onVaultC
   };
 
   return (
-    <div style={{ display: 'grid', gap: '1.25rem' }}>
-      <VaultPanel
-        auth={saarAuth}
-        vaultManager={saarVault}
-        onVaultStateChange={() => {
-          setVersionTick((v: number) => v + 1);
-          onVaultChange?.();
-        }}
-      />
-
-      <section
-        key={versionTick}
+    <div style={{ display: 'grid', gap: '1rem' }}>
+      {/* Active Workspace Status Strip */}
+      <div
         style={{
-          padding: '1rem',
-          border: '1px solid #d6cfc7',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '10px',
+          padding: '12px 14px',
           borderRadius: '10px',
-          background: '#faf6f0',
+          border: '1px solid #D6CFC4',
+          background: '#FAF7F0',
         }}
       >
-        <h3 style={{ marginTop: 0 }}>Stage Model Routing</h3>
-        <p style={{ marginTop: 0, fontSize: '0.9rem', color: '#5c5248' }}>
-          Assign which active model powers each stage. Only models enabled in your catalog and unlocked vault appear below.
-        </p>
-
-        <div style={{ display: 'grid', gap: '0.85rem' }}>
-          {STAGES.map(({ key, label, hint }) => {
-            const options: StageOptionItem[] = getModelsForSaarStage(key);
-            const currentVal = assignments[key]
-              ? `${assignments[key]!.labId}::${assignments[key]!.modelId}`
-              : '';
-
-            return (
-              <div key={key} style={{ display: 'grid', gap: '0.25rem' }}>
-                <label style={{ fontWeight: 600 }}>
-                  {label}
-                  <span style={{ display: 'block', fontWeight: 400, fontSize: '0.82rem', color: '#6b6055' }}>
-                    {hint}
-                  </span>
-                </label>
-                <select
-                  value={currentVal}
-                  onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                    handleAssignModel(key, e.target.value)
-                  }
-                  style={{ padding: '0.5rem', borderRadius: '6px', border: '1px solid #c7bdb2' }}
-                >
-                  <option value="">-- Select Model --</option>
-                  {options.map(({ labId, labName, model }: StageOptionItem) => (
-                    <option key={`${labId}::${model.id}`} value={`${labId}::${model.id}`}>
-                      {labName} — {model.label} ({model.tier})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            );
-          })}
+        <div>
+          <div
+            style={{
+              fontFamily: 'ui-monospace, monospace',
+              fontSize: '10.5px',
+              letterSpacing: '0.08em',
+              color: '#756C62',
+            }}
+          >
+            ACTIVE WORKSPACE
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                background: isUnlocked ? '#2E6B3E' : '#B85D3B',
+              }}
+            />
+            <strong style={{ fontSize: '14.5px', color: '#2B2622' }}>
+              {activeWs ? activeWs.name : 'Offline / Local Device'}
+            </strong>
+            <span style={{ fontSize: '12px', color: '#756C62' }}>
+              ({isUnlocked ? 'Vault Unlocked' : 'Vault Locked'})
+            </span>
+          </div>
         </div>
-      </section>
+
+        {onSwitchWorkspace && (
+          <button
+            type="button"
+            className="saar-btn saar-btn-sm"
+            onClick={onSwitchWorkspace}
+          >
+            Switch Workspace
+          </button>
+        )}
+      </div>
+
+      {/* 3-Rocker Console Navigation */}
+      <div
+        className="saar-rocker"
+        style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}
+        role="tablist"
+        aria-label="Workspace Console"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeConsoleTab === 'keys'}
+          className={`saar-rocker-btn ${activeConsoleTab === 'keys' ? 'active' : ''}`}
+          onClick={() => setActiveConsoleTab('keys')}
+        >
+          API Keys
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeConsoleTab === 'registry'}
+          className={`saar-rocker-btn ${activeConsoleTab === 'registry' ? 'active' : ''}`}
+          onClick={() => setActiveConsoleTab('registry')}
+        >
+          Model Registry
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeConsoleTab === 'routing'}
+          className={`saar-rocker-btn ${activeConsoleTab === 'routing' ? 'active' : ''}`}
+          onClick={() => setActiveConsoleTab('routing')}
+        >
+          Stage Routing
+        </button>
+      </div>
+
+      {/* Tab 1: API Keys & Invites */}
+      {activeConsoleTab === 'keys' && (
+        <VaultPanel
+          auth={saarAuth}
+          vaultManager={saarVault}
+          onVaultStateChange={() => {
+            setVersionTick((v: number) => v + 1);
+            onVaultChange?.();
+          }}
+        />
+      )}
+
+      {/* Tab 2: Dedicated Model Registry UI */}
+      {activeConsoleTab === 'registry' && (
+        <ModelRegistryPanel
+          vaultManager={saarVault}
+          onRegistryChange={() => {
+            setVersionTick((v: number) => v + 1);
+            onVaultChange?.();
+          }}
+        />
+      )}
+
+      {/* Tab 3: Stage Model Routing */}
+      {activeConsoleTab === 'routing' && (
+        <section
+          key={versionTick}
+          style={{
+            padding: '16px',
+            border: '1px solid #D6CFC4',
+            borderRadius: '10px',
+            background: '#FAF7F0',
+          }}
+        >
+          <h3
+            style={{
+              marginTop: 0,
+              fontFamily: 'Garamond, "EB Garamond", Georgia, serif',
+              fontSize: '20px',
+            }}
+          >
+            Stage Model Routing
+          </h3>
+          <p style={{ marginTop: 0, fontSize: '0.9rem', color: '#5C5248' }}>
+            Assign which active model powers each stage. Only models enabled in your Model Registry
+            and unlocked vault appear below.
+          </p>
+
+          <div style={{ display: 'grid', gap: '0.85rem' }}>
+            {STAGES.map(({ key, label, hint }) => {
+              const options: StageOptionItem[] = getModelsForSaarStage(key);
+              const currentVal = assignments[key]
+                ? `${assignments[key]!.labId}::${assignments[key]!.modelId}`
+                : '';
+
+              return (
+                <div key={key} style={{ display: 'grid', gap: '0.25rem' }}>
+                  <label style={{ fontWeight: 600, fontSize: '13.5px' }}>
+                    {label}
+                    <span
+                      style={{
+                        display: 'block',
+                        fontWeight: 400,
+                        fontSize: '0.82rem',
+                        color: '#6B6055',
+                      }}
+                    >
+                      {hint}
+                    </span>
+                  </label>
+                  <select
+                    value={currentVal}
+                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                      handleAssignModel(key, e.target.value)
+                    }
+                    style={{
+                      padding: '0.55rem',
+                      borderRadius: '6px',
+                      border: '1px solid #C8BFB2',
+                      background: '#FBF8F1',
+                      color: '#2B2622',
+                    }}
+                  >
+                    <option value="">-- Select Model --</option>
+                    {options.map(({ labId, labName, model }: StageOptionItem) => (
+                      <option key={`${labId}::${model.id}`} value={`${labId}::${model.id}`}>
+                        {labName} — {model.label} ({model.tier})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 };
