@@ -11,6 +11,8 @@
     "skipLibCheck": true,
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
     "isolatedModules": true,
     "moduleDetection": "force",
     "noEmit": true,
@@ -19,7 +21,7 @@
     "baseUrl": ".",
     "paths": {
       "@project-yantra/yantra-sdk": [
-        "./node_modules/@project-yantra/yantra-sdk/dist/index.d.ts"
+        "./node_modules/@project-yantra/yantra-sdk/src/index.ts"
       ]
     }
   },
