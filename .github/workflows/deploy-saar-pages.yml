@@ -38,6 +38,10 @@ jobs:
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
           
           npm install
+          - name: Inspect installed yantra-sdk types
+        run: |
+          ls -la saar/node_modules/@project-yantra/yantra-sdk/dist || true
+          cat saar/node_modules/@project-yantra/yantra-sdk/dist/index.d.ts || true
           npm run build
           npx vite build --base=./
 
