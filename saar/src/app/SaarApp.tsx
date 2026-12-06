@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import './saarTheme.css';
+import { AuthGatePanel, WorkspaceGatePanel } from '@project-yantra/yantra-sdk';
 import { exportArtifactFormatted, ExportFormat } from '../common/exportFormats';
 import {
   clearVaultState,
@@ -84,6 +85,7 @@ const mockSource = new MockKshanaClipSource();
 type ActiveTab = 'vault' | 'manthan' | 'settings';
 type RunMode = 'shruti_only' | 'shruti_smaran' | 'all_3';
 type CaptureMode = 'record' | 'import';
+type EntryGate = 'auth' | 'workspace' | 'app';
 
 function getCodecBadge(audio?: AudioRecordItem): string {
   if (!audio) return 'IDLE';
@@ -102,13 +104,19 @@ function getCodecBadge(audio?: AudioRecordItem): string {
 
 export const SaarApp: React.FC = () => {
   const formFactor = useFormFactor();
+  const [entryGate, setEntryGate] = useState<EntryGate>(() => {
+    if (!yantraAuth.isUnlocked()) return 'auth';
+    if (yantraAuth.getSession()?.provider === 'local') return 'app';
+    return yantraRegistry.isVaultUnlocked() ? 'app' : 'workspace';
+  });
+
   const [activeTab, setActiveTab] = useState<ActiveTab>('vault');
   const [captureMode, setCaptureMode] = useState<CaptureMode>('record');
   const [activeSheet, setActiveSheet] = useState<FolioSheet>('shruti');
   const [vault, setVault] = useState<SaarVaultState>(EMPTY_VAULT_STATE);
-  const [, setYantraTick] = useState<number>(0);
+  const [, setRegistryTick] = useState<number>(0);
 
-  // Yantra-driven per-stage model selections
+  // Per-stage model selections
   const [shrutiModelId, setShrutiModelId] = useState<string>('');
   const [smaranModelId, setSmaranModelId] = useState<string>('');
   const [mannanModelId, setMannanModelId] = useState<string>('');
@@ -154,7 +162,7 @@ export const SaarApp: React.FC = () => {
     'READY — Flip lever to REC/IMP or open Kshan Sync.'
   );
 
-  // Available models from Yantra Registry for each Saar stage
+  // Available models from Model Registry for each Saar stage
   const shrutiModels = getModelsForSaarStage('01_shruti');
   const smaranModels = getModelsForSaarStage('02_smaran');
   const mannanModels = getModelsForSaarStage('03_mannan');
@@ -175,6 +183,10 @@ export const SaarApp: React.FC = () => {
       if (loaded.audios[0]) setSelectedAudioId(loaded.audios[0].id);
       if (loaded.mannans[0]) setTargetMannanId(loaded.mannans[0].id);
     });
+    yantraRegistry
+      .fetchGlobalCatalog()
+      .then(() => setRegistryTick((t) => t + 1))
+      .catch(() => {});
     registerSaarPwaServiceWorker();
     probeKshanDevice(false).then((m) => setKshanManifest(m));
   }, []);
@@ -209,6 +221,37 @@ export const SaarApp: React.FC = () => {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [recState]);
+
+  // --- 2-SCREEN ENTRY GATE (BEFORE SAAR MAIN DECK) ---
+  if (entryGate === 'auth') {
+    return (
+      <AuthGatePanel
+        auth={yantraAuth}
+        appTitle="Saar"
+        appSubtitle="SHRUTI · SMARAN · MANNAN"
+        onAuthenticated={() => setEntryGate('workspace')}
+        onContinueOffline={() => setEntryGate('app')}
+      />
+    );
+  }
+
+  if (entryGate === 'workspace') {
+    return (
+      <WorkspaceGatePanel
+        auth={yantraAuth}
+        vaultManager={yantraRegistry}
+        appTitle="Saar"
+        onWorkspaceReady={() => {
+          setRegistryTick((t) => t + 1);
+          setEntryGate('app');
+        }}
+        onSwitchAccount={() => {
+          yantraAuth.signOut();
+          setEntryGate('auth');
+        }}
+      />
+    );
+  }
 
   function formatTimer(totalSec: number): string {
     const mins = Math.floor(totalSec / 60);
@@ -585,7 +628,7 @@ export const SaarApp: React.FC = () => {
     );
   }
 
-  async function runSmaranViaYantra(
+  async function runSmaranViaModel(
     shrutiText: string,
     audio: AudioRecordItem,
     shrutiId: string
@@ -608,16 +651,16 @@ export const SaarApp: React.FC = () => {
   async function handleRunSmaranFromShruti(shruti: ShrutiArtifact, audio: AudioRecordItem) {
     setOpenMenuId(null);
     if (isProcessing) return;
-    if (!yantraAuth.isUnlocked()) {
-      setActiveTab('settings');
-      setStatusNote('Error: Unlock Yantra Vault in Keys first.');
+    if (!yantraRegistry.isVaultUnlocked()) {
+      setEntryGate('workspace');
+      setStatusNote('Error: Unlock your Key Vault first.');
       return;
     }
 
     setIsProcessing(true);
     try {
-      setStatusNote(`SMARAN: Structuring via ${yantraRegistry.getModel(activeSmaranModelId)?.label || 'Yantra'}...`);
-      const smaran = await runSmaranViaYantra(resolveShrutiTranscript(shruti), audio, shruti.id);
+      setStatusNote(`SMARAN: Structuring via ${yantraRegistry.getModel(activeSmaranModelId)?.label || 'Model'}...`);
+      const smaran = await runSmaranViaModel(resolveShrutiTranscript(shruti), audio, shruti.id);
       const next: SaarVaultState = {
         ...vault,
         smarans: [smaran, ...vault.smarans]
@@ -730,13 +773,13 @@ export const SaarApp: React.FC = () => {
 
     const shrutiModel = yantraRegistry.getModel(activeShrutiModelId);
     if (!shrutiModel) {
-      setStatusNote('Error: No Shruti model available. Check Yantra Registry in Keys.');
+      setStatusNote('Error: No Shruti model available. Check Model Registry in Keys.');
       return;
     }
 
-    if (shrutiModel.protocol !== 'local' && !yantraAuth.isUnlocked()) {
-      setActiveTab('settings');
-      setStatusNote('Error: Unlock Yantra Vault in Keys to run cloud models.');
+    if (shrutiModel.protocol !== 'local' && !yantraRegistry.isVaultUnlocked()) {
+      setEntryGate('workspace');
+      setStatusNote('Error: Unlock your Key Vault to run cloud models.');
       return;
     }
 
@@ -781,8 +824,8 @@ export const SaarApp: React.FC = () => {
 
       if (runMode === 'shruti_smaran' || runMode === 'all_3') {
         const smModel = yantraRegistry.getModel(activeSmaranModelId);
-        setStatusNote(`SMARAN: Structuring via ${smModel?.label || 'Yantra'}...`);
-        const smaran = await runSmaranViaYantra(shruti.transcript, audio, shruti.id);
+        setStatusNote(`SMARAN: Structuring via ${smModel?.label || 'Model'}...`);
+        const smaran = await runSmaranViaModel(shruti.transcript, audio, shruti.id);
         nextSmarans = [smaran, ...vault.smarans];
 
         if (runMode === 'all_3') {
@@ -834,9 +877,9 @@ export const SaarApp: React.FC = () => {
       return;
     }
 
-    if (!yantraAuth.isUnlocked()) {
-      setActiveTab('settings');
-      setStatusNote('Error: Unlock Yantra Vault in Keys first.');
+    if (!yantraRegistry.isVaultUnlocked()) {
+      setEntryGate('workspace');
+      setStatusNote('Error: Unlock your Key Vault first.');
       return;
     }
 
@@ -981,8 +1024,8 @@ export const SaarApp: React.FC = () => {
   );
   const kshanLinkState = kshanManifest?.linkState || 'disconnected';
 
-  const vaultProviderLabel = (activeShrutiModel?.label || 'YANTRA').toUpperCase();
-  const manthanProviderLabel = (activeMannanModel?.label || 'YANTRA').toUpperCase();
+  const vaultProviderLabel = (activeShrutiModel?.label || 'MODEL').toUpperCase();
+  const manthanProviderLabel = (activeMannanModel?.label || 'MODEL').toUpperCase();
 
   function renderExportMenu(menuKey: string, title: string, content: string, stage: FolioSheet) {
     if (openMenuId !== menuKey) return null;
@@ -1307,8 +1350,8 @@ export const SaarApp: React.FC = () => {
         </div>
       </header>
 
-      {/* Yantra Startup Lock Banner */}
-      {!yantraAuth.isUnlocked() && activeTab !== 'settings' && (
+      {/* Startup Lock Banner (when continuing offline without unlocking a cloud vault) */}
+      {!yantraRegistry.isVaultUnlocked() && activeTab !== 'settings' && (
         <div
           style={{
             padding: '10px 14px',
@@ -1323,11 +1366,11 @@ export const SaarApp: React.FC = () => {
             fontSize: 13
           }}
         >
-          <span>Yantra Vault is locked. Unlock to access your cloud keys and models.</span>
+          <span>Key Vault is locked. Unlock a Workspace to access your cloud keys and models.</span>
           <button
             type="button"
             className="saar-btn saar-btn-terracotta saar-btn-sm"
-            onClick={() => setActiveTab('settings')}
+            onClick={() => setEntryGate('workspace')}
           >
             Unlock Vault
           </button>
@@ -1535,7 +1578,7 @@ export const SaarApp: React.FC = () => {
               </div>
             </div>
 
-            {/* Yantra Registry Dynamic Model Selectors */}
+            {/* Dynamic Model Selectors */}
             <div className="saar-rocker-group">
               <div className="saar-meta-strip">
                 <label style={{ width: '100%' }}>
@@ -2017,7 +2060,7 @@ export const SaarApp: React.FC = () => {
       {activeTab === 'settings' && (
         <section className="saar-paper" style={{ maxWidth: 680 }}>
           <h2 className="saar-paper-title" style={{ marginBottom: 16 }}>
-            Yantra Vault &amp; Saar Settings
+            Workspace &amp; Saar Settings
           </h2>
 
           {pwaEnv.isIos && !pwaEnv.isStandalone && (
@@ -2029,9 +2072,12 @@ export const SaarApp: React.FC = () => {
             </div>
           )}
 
-          {/* Yantra Drop-In Control Center + Saar Function Routing */}
+          {/* Workspace Console: API Keys, Model Registry, Stage Routing */}
           <div style={{ marginBottom: 20 }}>
-            <YantraKeyringPanel onVaultChange={() => setYantraTick((t) => t + 1)} />
+            <YantraKeyringPanel
+              onVaultChange={() => setRegistryTick((t) => t + 1)}
+              onSwitchWorkspace={() => setEntryGate('workspace')}
+            />
           </div>
 
           {/* Saar Vault Storage Health & Audio Purge */}
