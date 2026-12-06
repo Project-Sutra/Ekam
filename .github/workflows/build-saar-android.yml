@@ -11,7 +11,6 @@ on:
 jobs:
   build-android:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,35 +28,26 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install dependencies & build web bundle
+      - name: Install dependencies
         working-directory: saar
         run: |
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
           npm install
-          npm run build
-      - name: Add & sync Capacitor Android
-        working-directory: saar
-        run: |
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
-          npx cap sync android
-      - name: Generate Saar Android Icons & Splash
-        working-directory: saar
-        run: |
-          npm install --no-save @capacitor/assets
-          npx capacitor-assets generate --android
 
-      - name: Add Android microphone permission
+      - name: Build yantra-sdk dist
+        working-directory: saar/node_modules/@project-yantra/yantra-sdk
+        run: npm run build
+
+      - name: Build Saar Web Bundle
+        working-directory: saar
         run: |
-          MANIFEST="saar/android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "RECORD_AUDIO" "$MANIFEST"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <application|' "$MANIFEST"
-          fi
+          npx tsc --noEmit
+          npx vite build --base=./
+
+      - name: Sync Capacitor Android
+        working-directory: saar
+        run: npx cap sync android
 
       - name: Build Debug APK
         working-directory: saar/android
@@ -65,8 +55,8 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload Saar APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: saar-android-debug-apk
+          name: saar-debug-apk
           path: saar/android/app/build/outputs/apk/debug/app-debug.apk
