@@ -2,12 +2,10 @@ import {
   createYantraEnvelope,
   RegistryModel,
   StorageLocation,
-  YantraAuth,
   YantraEnvelope,
   YantraModelAPI,
-  YantraRegistry,
-  YantraStorage,
 } from '@project-yantra/yantra-sdk';
+import { saarAuth, saarStorage, saarVault } from './saarSdkClient';
 
 export const SAAR_APP_ID = 'saar';
 
@@ -22,9 +20,10 @@ export const SAAR_STAGES: { id: SaarStageId; label: string }[] = [
 
 const STORAGE_LOC_KEY = 'saar_yantra_storage_loc_v2';
 
-export const yantraAuth = new YantraAuth();
-export const yantraStorage = new YantraStorage(yantraAuth);
-export const yantraRegistry = new YantraRegistry();
+// Unified singletons shared across SaarApp, YantraKeyringPanel, and CollaborationBar
+export const yantraAuth = saarAuth;
+export const yantraStorage = saarStorage;
+export const yantraRegistry = saarVault;
 export const yantraModelApi = new YantraModelAPI(yantraRegistry);
 
 export function loadStorageLocation(): StorageLocation {
@@ -89,7 +88,10 @@ export async function translateSaarText(
   preferredModelId?: string
 ): Promise<string> {
   const candidates = getModelsForSaarStage('04_translation');
-  const modelId = preferredModelId || candidates[0]?.id || 'sarvam-translate';
+  const modelId = preferredModelId || candidates[0]?.id || '';
+  if (!modelId) {
+    throw new Error('No translation model available in your Yantra catalog.');
+  }
   return yantraModelApi.translate({ modelCatalogId: modelId, text, targetLanguage });
 }
 
