@@ -2,17 +2,10 @@ export type PostureMode = 'swayam' | 'samwad' | 'vyakhya';
 export type LadderTier = 1 | 2;
 export type AudioSourceKind = 'kshana' | 'sim' | 'upload' | 'backup';
 
-export type ModelFamily =
-  | 'google'
-  | 'sarvam'
-  | 'claude'
-  | 'qwen'
-  | 'ai2'
-  | 'inkling'
-  | 'meta'
-  | 'mistral'
-  | 'deepseek'
-  | 'local_llama';
+/** Open-ended provider ID driven dynamically by Yantra Kosh catalog.json */
+export type ModelFamily = string;
+
+export type EffortTier = 'high' | 'medium' | 'low';
 
 export interface KshanaIdentity {
   deviceId: string;
