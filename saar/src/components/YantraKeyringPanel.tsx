@@ -3,7 +3,6 @@ import { ModelRegistryPanel, ModelSpec, VaultPanel } from '@project-yantra/yantr
 import {
   getActiveWorkspace,
   getModelsForSaarStage,
-  loadStageAssignments,
   saarAuth,
   saarVault,
   SaarStage,
@@ -36,14 +35,20 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
   onSwitchWorkspace,
 }) => {
   const [activeConsoleTab, setActiveConsoleTab] = useState<ConsoleTab>('keys');
-  const [assignments, setAssignments] = useState<StageModelAssignment>(loadStageAssignments);
+  const [assignments, setAssignments] = useState<StageModelAssignment>(() =>
+    (saarVault.getStageAssignments?.() as StageModelAssignment) || {}
+  );
   const [routingFeedback, setRoutingFeedback] = useState('');
+  const [isSavingRouting, setIsSavingRouting] = useState(false);
   const [versionTick, setVersionTick] = useState(0);
 
   useEffect(() => {
     saarVault
-      .fetchGlobalCatalog()
-      .then(() => setVersionTick((v: number) => v + 1))
+      .fetchGlobalCatalog(true)
+      .then(() => {
+        setAssignments((saarVault.getStageAssignments?.() as StageModelAssignment) || {});
+        setVersionTick((v: number) => v + 1);
+      })
       .catch(() => {});
   }, []);
 
@@ -61,17 +66,28 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
       next[stage] = { labId, modelId };
     }
     setAssignments(next);
-    setRoutingFeedback('Unsaved changes — click "Save Stage Routing" to apply.');
+    setRoutingFeedback('Unsaved changes — click "Save Stage Routing" to persist to your Key Vault.');
   };
 
-  const handleSaveRouting = () => {
+  const handleSaveRouting = async () => {
     if (!isOwner) return;
-    saveStageAssignments(assignments);
-    onVaultChange?.();
-    setRoutingFeedback('Stage-to-model routing saved.');
+    setIsSavingRouting(true);
+    setRoutingFeedback('');
+    try {
+      saarVault.setStageAssignments?.(assignments as Record<string, { labId: string; modelId: string }>);
+      saveStageAssignments(assignments);
+      await saarVault.saveOwnerVault();
+      onVaultChange?.();
+      setRoutingFeedback('Stage-to-model routing saved inside your encrypted Key Vault.');
+    } catch (err) {
+      setRoutingFeedback(`Error saving routing: ${(err as Error).message || 'Save failed.'}`);
+    } finally {
+      setIsSavingRouting(false);
+    }
   };
 
   const handleSignOut = () => {
+    saarVault.lockVault?.();
     saarAuth.signOut();
     window.location.reload();
   };
@@ -184,13 +200,14 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
           auth={saarAuth}
           vaultManager={saarVault}
           onVaultStateChange={() => {
+            setAssignments((saarVault.getStageAssignments?.() as StageModelAssignment) || {});
             setVersionTick((v: number) => v + 1);
             onVaultChange?.();
           }}
         />
       )}
 
-      {/* Tab 2: Dedicated Model Registry UI (Owner-Only Edits) */}
+      {/* Tab 2: Dedicated Model Registry UI (Owner-Only Edits, Saved to Key Vault) */}
       {activeConsoleTab === 'registry' && (
         <div style={{ display: 'grid', gap: '0.75rem' }}>
           {!isOwner && (
@@ -211,6 +228,9 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
             <ModelRegistryPanel
               vaultManager={saarVault}
               onRegistryChange={() => {
+                if (isOwner) {
+                  void saarVault.saveOwnerVault().catch(() => {});
+                }
                 setVersionTick((v: number) => v + 1);
                 onVaultChange?.();
               }}
@@ -219,7 +239,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         </div>
       )}
 
-      {/* Tab 3: Stage Model Routing (Owner-Only Edits + Explicit Save) */}
+      {/* Tab 3: Stage Model Routing (Owner-Only Edits + Explicit Save to Key Vault) */}
       {activeConsoleTab === 'routing' && (
         <section
           key={versionTick}
@@ -246,16 +266,17 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
               <button
                 type="button"
                 className="saar-btn saar-btn-terracotta saar-btn-sm"
-                onClick={handleSaveRouting}
+                disabled={isSavingRouting}
+                onClick={() => void handleSaveRouting()}
               >
-                Save Stage Routing
+                {isSavingRouting ? 'Saving...' : 'Save Stage Routing'}
               </button>
             )}
           </div>
 
           <p style={{ margin: 0, fontSize: '0.9rem', color: '#5C5248' }}>
             {isOwner
-              ? 'Assign which active model powers each stage, then click Save Stage Routing.'
+              ? 'Assign which active model powers each stage, then click Save Stage Routing to store inside your encrypted Key Vault.'
               : 'Shared Access Mode (Read-Only): Process-to-model mappings are determined by the Key Vault owner.'}
           </p>
 
