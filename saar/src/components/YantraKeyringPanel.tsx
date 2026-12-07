@@ -93,7 +93,11 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
   const [customModelLabel, setCustomModelLabel] = useState('');
   const [customBaseUrl, setCustomBaseUrl] = useState('');
   const [customProtocol, setCustomProtocol] = useState<ApiProtocol>('openai-compatible');
-  const [customCap, setCustomCap] = useState<'chat' | 'transcription'>('chat');
+  const [customCaps, setCustomCaps] = useState<{
+    chat: boolean;
+    transcription: boolean;
+    vision: boolean;
+  }>({ chat: true, transcription: true, vision: false });
 
   useEffect(() => {
     saarVault
@@ -319,7 +323,11 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
           label: customModelLabel.trim() || customModelId.trim(),
           tier: 'standard' as ModelSpec['tier'],
           enabled: true,
-          capabilities: [customCap] as ModelSpec['capabilities'],
+          capabilities: [
+            ...(customCaps.chat ? ['chat', 'reasoning'] : []),
+            ...(customCaps.transcription ? ['audio', 'transcription'] : []),
+            ...(customCaps.vision ? ['vision'] : []),
+          ] as ModelSpec['capabilities'],
         },
       });
       await saarVault.saveOwnerVault();
@@ -902,14 +910,44 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                   placeholder="Base URL (optional for known providers)"
                   style={inputStyle}
                 />
-                <select
-                  value={customCap}
-                  onChange={(e) => setCustomCap(e.target.value as 'chat' | 'transcription')}
-                  style={inputStyle}
+                <div
+                  style={{
+                    gridColumn: '1 / -1',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '12px',
+                    fontSize: '12.5px',
+                    padding: '4px 2px',
+                  }}
                 >
-                  <option value="chat">Capability: Chat / Reasoning</option>
-                  <option value="transcription">Capability: Audio / Transcription</option>
-                </select>
+                  <strong style={{ marginRight: 4 }}>Capabilities:</strong>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={customCaps.chat}
+                      onChange={(e) => setCustomCaps((p) => ({ ...p, chat: e.target.checked }))}
+                    />
+                    Chat / Smaran / Mannan / Translate
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={customCaps.transcription}
+                      onChange={(e) =>
+                        setCustomCaps((p) => ({ ...p, transcription: e.target.checked }))
+                      }
+                    />
+                    Audio / Shruti Transcription
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={customCaps.vision}
+                      onChange={(e) => setCustomCaps((p) => ({ ...p, vision: e.target.checked }))}
+                    />
+                    Vision
+                  </label>
+                </div>
                 <select
                   value={customProtocol}
                   onChange={(e) => setCustomProtocol(e.target.value as ApiProtocol)}
