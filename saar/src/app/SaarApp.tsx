@@ -75,7 +75,6 @@ import { YantraKeyringPanel } from '../components/YantraKeyringPanel';
 import {
   getModelsForSaarStage,
   runSaarGenerate,
-  runSaarTranscribe,
   yantraAuth,
   yantraRegistry
 } from '../services/yantra';
@@ -814,23 +813,31 @@ export const SaarApp: React.FC = () => {
           onProgress: (msg) => setStatusNote(msg)
         });
       } else {
-        setStatusNote(`SHRUTI: Transcribing via ${shrutiModel.label}...`);
-        const url = await resolveAudioPlaybackUrl(audio);
-        if (!url) throw new Error('Audio file unavailable for transcription.');
-        const blob = await (await fetch(url)).blob();
-        const transcript = await runSaarTranscribe(
-          shrutiModel.id,
-          blob,
-          audio.title,
-          languageHint
-        );
-        shruti = {
-          id: `shr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          audioId: audio.id,
-          engineUsed: shrutiModel.label,
-          transcript,
-          createdAt: new Date().toISOString()
-        } as unknown as ShrutiArtifact;
+        const enableDiarization =
+          audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
+        const labId = shrutiModel.labId || shrutiModel.provider;
+        const apiKey =
+          yantraRegistry.getProviderKey(labId) || yantraRegistry.getProviderKey(shrutiModel.provider);
+        const endpointSpec =
+          yantraRegistry.getProviderEndpointConfig?.(labId) ||
+          yantraRegistry.getProviderEndpointConfig?.(shrutiModel.provider);
+        const resolvedModelId =
+          shrutiModel.id.toLowerCase() === 'saaras' || shrutiModel.id.toLowerCase() === 'saarika'
+            ? 'saaras:v4'
+            : shrutiModel.id;
+
+        shruti = await runShruti(audio, {
+          tier: 2,
+          family: (labId as unknown as 'sarvam' | 'google' | 'local_llama') || 'sarvam',
+          modelId: resolvedModelId,
+          baseUrl: endpointSpec?.baseUrl,
+          authHeader: endpointSpec?.authHeader,
+          authPrefix: endpointSpec?.authPrefix,
+          apiKey,
+          languageHint,
+          enableDiarization,
+          onProgress: (msg) => setStatusNote(msg)
+        });
       }
 
       // Persist Shruti immediately so a downstream Smaran/Mannan error never loses the transcript
@@ -1347,7 +1354,7 @@ export const SaarApp: React.FC = () => {
               className={`saar-nav-btn ${activeTab === 'vault' ? 'active' : ''}`}
               onClick={() => setActiveTab('vault')}
             >
-              Vault ({vault.audios.length})
+              Tapes ({vault.audios.length})
             </button>
             <button
               className={`saar-nav-btn ${activeTab === 'manthan' ? 'active' : ''}`}
