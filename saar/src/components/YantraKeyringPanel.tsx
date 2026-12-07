@@ -37,6 +37,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
 }) => {
   const [activeConsoleTab, setActiveConsoleTab] = useState<ConsoleTab>('keys');
   const [assignments, setAssignments] = useState<StageModelAssignment>(loadStageAssignments);
+  const [routingFeedback, setRoutingFeedback] = useState('');
   const [versionTick, setVersionTick] = useState(0);
 
   useEffect(() => {
@@ -60,13 +61,24 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
       next[stage] = { labId, modelId };
     }
     setAssignments(next);
-    saveStageAssignments(next);
+    setRoutingFeedback('Unsaved changes — click "Save Stage Routing" to apply.');
+  };
+
+  const handleSaveRouting = () => {
+    if (!isOwner) return;
+    saveStageAssignments(assignments);
     onVaultChange?.();
+    setRoutingFeedback('Stage-to-model routing saved.');
+  };
+
+  const handleSignOut = () => {
+    saarAuth.signOut();
+    window.location.reload();
   };
 
   return (
     <div style={{ display: 'grid', gap: '1rem' }}>
-      {/* Active Workspace Status Strip */}
+      {/* Active Workspace Status Strip + Logout */}
       <div
         style={{
           display: 'flex',
@@ -109,15 +121,25 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
           </div>
         </div>
 
-        {onSwitchWorkspace && (
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {onSwitchWorkspace && (
+            <button
+              type="button"
+              className="saar-btn saar-btn-sm"
+              onClick={onSwitchWorkspace}
+            >
+              Switch Workspace
+            </button>
+          )}
           <button
             type="button"
             className="saar-btn saar-btn-sm"
-            onClick={onSwitchWorkspace}
+            style={{ borderColor: '#A33E2B', color: '#A33E2B' }}
+            onClick={handleSignOut}
           >
-            Switch Workspace
+            Log Out
           </button>
-        )}
+        </div>
       </div>
 
       {/* 3-Rocker Console Navigation */}
@@ -197,7 +219,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         </div>
       )}
 
-      {/* Tab 3: Stage Model Routing (Owner-Only Edits) */}
+      {/* Tab 3: Stage Model Routing (Owner-Only Edits + Explicit Save) */}
       {activeConsoleTab === 'routing' && (
         <section
           key={versionTick}
@@ -206,20 +228,34 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
             border: '1px solid #D6CFC4',
             borderRadius: '10px',
             background: '#FAF7F0',
+            display: 'grid',
+            gap: '0.85rem',
           }}
         >
-          <h3
-            style={{
-              marginTop: 0,
-              fontFamily: 'Garamond, "EB Garamond", Georgia, serif',
-              fontSize: '20px',
-            }}
-          >
-            Stage Model Routing
-          </h3>
-          <p style={{ marginTop: 0, fontSize: '0.9rem', color: '#5C5248' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <h3
+              style={{
+                margin: 0,
+                fontFamily: 'Garamond, "EB Garamond", Georgia, serif',
+                fontSize: '20px',
+              }}
+            >
+              Stage Model Routing
+            </h3>
+            {isOwner && (
+              <button
+                type="button"
+                className="saar-btn saar-btn-terracotta saar-btn-sm"
+                onClick={handleSaveRouting}
+              >
+                Save Stage Routing
+              </button>
+            )}
+          </div>
+
+          <p style={{ margin: 0, fontSize: '0.9rem', color: '#5C5248' }}>
             {isOwner
-              ? 'Assign which active model powers each stage. Only models enabled in your Model Registry and unlocked vault appear below.'
+              ? 'Assign which active model powers each stage, then click Save Stage Routing.'
               : 'Shared Access Mode (Read-Only): Process-to-model mappings are determined by the Key Vault owner.'}
           </p>
 
@@ -271,6 +307,21 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
               );
             })}
           </div>
+
+          {routingFeedback && (
+            <div
+              style={{
+                padding: '8px 10px',
+                borderRadius: '6px',
+                background: '#F3EFE6',
+                border: '1px solid #C8BFB2',
+                fontSize: '12.5px',
+                color: '#3B342D',
+              }}
+            >
+              {routingFeedback}
+            </div>
+          )}
         </section>
       )}
     </div>
