@@ -75,6 +75,7 @@ import { YantraKeyringPanel } from '../components/YantraKeyringPanel';
 import {
   getModelsForSaarStage,
   runSaarGenerate,
+  translateSaarText,
   yantraAuth,
   yantraRegistry
 } from '../services/yantra';
@@ -229,6 +230,13 @@ export const SaarApp: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [recState]);
 
+  function syncModelsFromVault() {
+    setShrutiModelId('');
+    setSmaranModelId('');
+    setMannanModelId('');
+    setRegistryTick((t) => t + 1);
+  }
+
   function handleGracefulLogout() {
     yantraRegistry.lockVault?.();
     yantraAuth.signOut();
@@ -258,7 +266,7 @@ export const SaarApp: React.FC = () => {
         vaultManager={yantraRegistry}
         appTitle="Saar"
         onWorkspaceReady={() => {
-          setRegistryTick((t) => t + 1);
+          syncModelsFromVault();
           setEntryGate('app');
         }}
         onSwitchAccount={handleGracefulLogout}
@@ -798,9 +806,15 @@ export const SaarApp: React.FC = () => {
 
     setIsProcessing(true);
     try {
+      const existingShruti = vault.shrutis.find((s) => s.audioId === audio.id);
       let shruti: ShrutiArtifact;
+      let afterShruti: SaarVaultState = vault;
 
-      if (shrutiModel.protocol === 'local') {
+      // Processed-first: if running Smaran/Mannan and a Shruti transcript already exists, reuse it without re-transcribing raw audio
+      if (runMode !== 'shruti_only' && existingShruti) {
+        shruti = existingShruti;
+      } else {
+        if (shrutiModel.protocol === 'local') {
         const enableDiarization =
           audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
         shruti = await runShruti(audio, {
@@ -840,13 +854,14 @@ export const SaarApp: React.FC = () => {
         });
       }
 
-      // Persist Shruti immediately so a downstream Smaran/Mannan error never loses the transcript
-      const afterShruti: SaarVaultState = {
-        ...vault,
-        shrutis: [shruti, ...vault.shrutis]
-      };
-      setActiveSheet('shruti');
-      await persist(afterShruti, `SHRUTI DONE via ${shruti.engineUsed}.`);
+        // Persist Shruti immediately so a downstream Smaran/Mannan error never loses the transcript
+        afterShruti = {
+          ...vault,
+          shrutis: [shruti, ...vault.shrutis]
+        };
+        setActiveSheet('shruti');
+        await persist(afterShruti, `SHRUTI DONE via ${shruti.engineUsed}.`);
+      }
 
       let nextSmarans = afterShruti.smarans;
       let nextMannans = afterShruti.mannans;
@@ -1055,6 +1070,76 @@ export const SaarApp: React.FC = () => {
   const vaultProviderLabel = (activeShrutiModel?.label || 'MODEL').toUpperCase();
   const manthanProviderLabel = (activeMannanModel?.label || 'MODEL').toUpperCase();
 
+  async function handleTranslateArtifact(
+    stage: FolioSheet,
+    sourceTitle: string,
+    text: string,
+    audioId?: string
+  ) {
+    setOpenMenuId(null);
+    if (isProcessing) return;
+    if (!yantraRegistry.isVaultUnlocked()) {
+      setEntryGate('workspace');
+      setStatusNote('Error: Unlock your Key Vault first.');
+      return;
+    }
+    const targetLang = window.prompt(
+      'Translate into which language? (e.g. Hindi, Marathi, Tamil, English, Spanish):',
+      'Hindi'
+    );
+    if (!targetLang || !targetLang.trim()) return;
+    const lang = targetLang.trim();
+
+    setIsProcessing(true);
+    try {
+      setStatusNote(`TRANSLATING (${lang.toUpperCase()})...`);
+      const translated = await translateSaarText(text, lang);
+      if (stage === 'shruti' && audioId) {
+        const nextShruti = {
+          id: `shr_tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          audioId,
+          engineUsed: `${sourceTitle} · ${lang}`,
+          transcript: translated,
+          createdAt: new Date().toISOString()
+        } as unknown as ShrutiArtifact;
+        await persist(
+          { ...vault, shrutis: [nextShruti, ...vault.shrutis] },
+          `TRANSLATED SHRUTI INTO ${lang.toUpperCase()}.`
+        );
+      } else if (stage === 'smaran' && audioId) {
+        const nextSmaran = {
+          id: `smr_tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          audioId,
+          shrutiId: '',
+          posture: 'swayam',
+          title: `${sourceTitle} · ${lang}`,
+          summary: translated,
+          createdAt: new Date().toISOString()
+        } as unknown as SmaranArtifact;
+        await persist(
+          { ...vault, smarans: [nextSmaran, ...vault.smarans] },
+          `TRANSLATED SMARAN INTO ${lang.toUpperCase()}.`
+        );
+      } else {
+        const nextMannan = {
+          id: `mnn_tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          title: `${sourceTitle} · ${lang}`,
+          bodyMarkdown: translated,
+          sourceAudioIds: audioId ? [audioId] : [],
+          createdAt: new Date().toISOString()
+        } as unknown as MannanSynthesis;
+        await persist(
+          { ...vault, mannans: [nextMannan, ...vault.mannans] },
+          `TRANSLATED MANNAN INTO ${lang.toUpperCase()}.`
+        );
+      }
+    } catch (err) {
+      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Translation failed'}`);
+    } finally {
+      setIsProcessing(false);
+    }
+  }
+
   function renderExportMenu(menuKey: string, title: string, content: string, stage: FolioSheet) {
     if (openMenuId !== menuKey) return null;
     return (
@@ -1134,6 +1219,13 @@ export const SaarApp: React.FC = () => {
               <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Shruti', resolvedText)}>
                 Copy
               </button>
+              <button
+                className="saar-btn saar-btn-sm"
+                disabled={isProcessing}
+                onClick={() => handleTranslateArtifact('shruti', sh.engineUsed, resolvedText, activeAudio.id)}
+              >
+                Translate
+              </button>
               <div className="saar-menu-wrap">
                 <button
                   className="saar-btn saar-btn-sm"
@@ -1197,6 +1289,13 @@ export const SaarApp: React.FC = () => {
           <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Smaran', sm.summary)}>
             Copy
           </button>
+          <button
+            className="saar-btn saar-btn-sm"
+            disabled={isProcessing}
+            onClick={() => handleTranslateArtifact('smaran', sm.title, sm.summary, sm.audioId)}
+          >
+            Translate
+          </button>
           <div className="saar-menu-wrap">
             <button
               className="saar-btn saar-btn-sm"
@@ -1246,6 +1345,13 @@ export const SaarApp: React.FC = () => {
           <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Mannan', mn.bodyMarkdown)}>
             Copy
           </button>
+          <button
+            className="saar-btn saar-btn-sm"
+            disabled={isProcessing}
+            onClick={() => handleTranslateArtifact('mannan', mn.title, mn.bodyMarkdown, activeAudio?.id)}
+          >
+            Translate
+          </button>
           <div className="saar-menu-wrap">
             <button
               className="saar-btn saar-btn-sm"
@@ -1274,6 +1380,13 @@ export const SaarApp: React.FC = () => {
         <>
           <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Mannan', m.bodyMarkdown)}>
             Copy
+          </button>
+          <button
+            className="saar-btn saar-btn-sm"
+            disabled={isProcessing}
+            onClick={() => handleTranslateArtifact('mannan', m.title, m.bodyMarkdown)}
+          >
+            Translate
           </button>
           <div className="saar-menu-wrap">
             <button
@@ -2101,7 +2214,7 @@ export const SaarApp: React.FC = () => {
       {activeTab === 'settings' && (
         <section className="saar-paper" style={{ maxWidth: 680 }}>
           <h2 className="saar-paper-title" style={{ marginBottom: 16 }}>
-            Workspace &amp; Saar Settings
+            Workspace &amp; Key Vault
           </h2>
 
           {pwaEnv.isIos && !pwaEnv.isStandalone && (
@@ -2113,18 +2226,18 @@ export const SaarApp: React.FC = () => {
             </div>
           )}
 
-          {/* Workspace Console: API Keys, Model Registry, Stage Routing */}
+          {/* Workspace Console: 1. Model Registry -> 2. API Keys -> 3. Process Allocation */}
           <div style={{ marginBottom: 20 }}>
             <YantraKeyringPanel
-              onVaultChange={() => setRegistryTick((t) => t + 1)}
+              onVaultChange={syncModelsFromVault}
               onSwitchWorkspace={() => setEntryGate('workspace')}
             />
           </div>
 
-          {/* Saar Vault Storage Health & Audio Purge */}
-          <div className="saar-rag-card" style={{ marginBottom: 18 }}>
+          {/* Compact Saar Storage Health & Audio Purge */}
+          <div className="saar-rag-card">
             <div className="saar-rag-top">
-              <span>SAAR VAULT STORAGE HEALTH</span>
+              <span>SAAR STORAGE HEALTH</span>
               <span className={`saar-rag-badge is-${vaultRag.level}`}>
                 {vaultRag.level.toUpperCase()} · {vaultRag.percent}%
               </span>
@@ -2157,134 +2270,6 @@ export const SaarApp: React.FC = () => {
               >
                 Purge Audio of Distilled Tapes
               </button>
-            </div>
-          </div>
-
-          <label className="saar-field">
-            <span>Vault Soft Storage Limit (MB)</span>
-            <input
-              className="saar-input"
-              type="number"
-              min={50}
-              max={10000}
-              value={vaultCapMb}
-              onChange={(e) => setVaultCapMb(Number(e.target.value) || DEFAULT_VAULT_CAP_MB)}
-            />
-          </label>
-
-          {/* Local Vault Backup & Sutramandal URL */}
-          <div
-            className="saar-section"
-            style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--paper-border)' }}
-          >
-            <div className="saar-deck-heading">Local Backup &amp; Sutramandal Handoff</div>
-
-            <label className="saar-field">
-              <span>Sutramandal App URL (direct mindmap handoff target)</span>
-              <input
-                className="saar-input"
-                type="url"
-                value={ecosystemCfg.sutramandalUrl}
-                onChange={(e) =>
-                  setEcosystemCfg({ ...ecosystemCfg, sutramandalUrl: e.target.value })
-                }
-                placeholder="https://project-sutra.github.io/Ekam"
-              />
-            </label>
-
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-              <button
-                type="button"
-                className="saar-btn saar-btn-sm"
-                onClick={handleLocalVaultExport}
-              >
-                Export Vault File
-              </button>
-              <label className="saar-btn saar-btn-sm">
-                Restore Vault File
-                <input
-                  type="file"
-                  accept=".json"
-                  className="saar-file-input"
-                  onChange={handleLocalVaultRestore}
-                />
-              </label>
-            </div>
-          </div>
-
-          {/* Saar Brand Emblem */}
-          <div
-            className="saar-section"
-            style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--paper-border)' }}
-          >
-            <div className="saar-deck-heading">Saar Brand Emblem</div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <SaarLogoMark size={38} customLogoUrl={customLogoUrl} />
-              <label className="saar-btn saar-btn-sm">
-                Upload Custom Logo (SVG/PNG)
-                <input
-                  type="file"
-                  accept="image/svg+xml,image/png,image/webp"
-                  className="saar-file-input"
-                  onChange={handleCustomLogoUpload}
-                />
-              </label>
-              {customLogoUrl && (
-                <button
-                  type="button"
-                  className="saar-btn saar-btn-sm saar-btn-ghost"
-                  onClick={() => {
-                    setCustomLogoUrl('');
-                    saveCustomLogoUrl('');
-                    setStatusNote('RESTORED DEFAULT SAAR BINDU-NAD EMBLEM.');
-                  }}
-                >
-                  Reset Emblem
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
-            <button className="saar-btn saar-btn-terracotta" onClick={handleSaveSettings}>
-              Save Saar Settings
-            </button>
-            <button
-              className="saar-btn"
-              onClick={() => {
-                setPushedManifest(null);
-                setIsKshanSyncOpen(true);
-              }}
-            >
-              Open Kshan Sync
-            </button>
-            <button className="saar-btn saar-btn-danger" onClick={handleClearVault}>
-              Clear Vault
-            </button>
-          </div>
-
-          <div
-            className="saar-section"
-            style={{
-              marginTop: 22,
-              paddingTop: 16,
-              borderTop: '1px solid var(--paper-border)'
-            }}
-          >
-            <div className="saar-deck-heading">Quick Demo Kshan Clips</div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {mockSource.getClips().map((c) => (
-                <button
-                  key={c.clipId}
-                  className="saar-btn saar-btn-sm"
-                  onClick={() => {
-                    addSimulatedClip(c.clipId);
-                    setActiveTab('vault');
-                  }}
-                >
-                  + {c.clipId}
-                </button>
-              ))}
             </div>
           </div>
         </section>
