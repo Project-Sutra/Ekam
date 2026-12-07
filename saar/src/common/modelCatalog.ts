@@ -1,5 +1,6 @@
 import { runSmaran } from '../smaran/smaranEngine';
 import {
+  EffortTier,
   LadderTier,
   ModelFamily,
   PostureMode,
@@ -9,22 +10,68 @@ import {
 import { ByokKeys } from './localStore';
 import { CommonProviderClient } from './providerClient';
 
+export const YANTRA_KOSH_CATALOG_URL =
+  'https://project-yantra.github.io/yantra-kosh/catalog.json';
+
+const KOSH_CACHE_KEY = 'yantra_kosh_catalog_cache_v1';
+const STAGE_CONFIG_STORAGE_KEY = 'saar_stage_model_config_v2';
+const DYNAMIC_KEYS_STORAGE_KEY = 'saar_dynamic_provider_keys_v1';
+
 export type DistillationStage = 'shruti' | 'smaran' | 'mannan';
+
+export interface KoshModel {
+  id: string;
+  name: string;
+  family?: string;
+  capabilities?: string[];
+  tiers?: EffortTier[];
+  active?: boolean;
+}
+
+export interface KoshProvider {
+  id: string;
+  name: string;
+  baseUrl: string;
+  authHeader?: string;
+  authPrefix?: string;
+  notes?: string;
+  models: KoshModel[];
+}
+
+export interface KoshCatalog {
+  schemaVersion: string;
+  updatedAt: string | null;
+  providers: KoshProvider[];
+  categories?: Record<string, unknown>;
+}
 
 export interface CatalogModelEntry {
   id: string;
   label: string;
   family: ModelFamily;
+  providerName: string;
+  baseUrl: string;
+  authHeader: string;
+  authPrefix: string;
   stages: DistillationStage[];
+  tiers: EffortTier[];
   note: string;
 }
 
+export interface StageModelSlot {
+  family: ModelFamily;
+  modelId: string;
+  effortTier?: EffortTier;
+}
+
 export interface StageModelAssignment {
-  /** 'deck' follows the active rocker on the deck; otherwise overrides for this stage */
   mode: 'deck' | 'override';
   family: ModelFamily;
   modelId: string;
   customModelId: string;
+  effortTier?: EffortTier;
+  /** Up to 3 peer models configured for this stage */
+  slots?: StageModelSlot[];
 }
 
 export interface PerStageModelConfig {
@@ -33,85 +80,116 @@ export interface PerStageModelConfig {
   mannan: StageModelAssignment;
 }
 
-export const MODEL_CATALOG: CatalogModelEntry[] = [
-  {
-    id: 'default',
-    label: 'Provider Default (Auto)',
-    family: 'sarvam',
-    stages: ['shruti', 'smaran', 'mannan'],
-    note: 'Uses the engine default endpoint'
-  },
-  {
-    id: 'saarika:v2.5',
-    label: 'Sarvam Saarika v2.5 (Indic STT)',
-    family: 'sarvam',
-    stages: ['shruti'],
-    note: 'Fast multilingual Indic & Hinglish transcription'
-  },
-  {
-    id: 'saaras:v4',
-    label: 'Sarvam Saaras v4 (Speech-to-Text)',
-    family: 'sarvam',
-    stages: ['shruti'],
-    note: 'Next-gen Sarvam speech model'
-  },
-  {
-    id: 'sarvam-m',
-    label: 'Sarvam-M (Indic Reasoning)',
-    family: 'sarvam',
-    stages: ['smaran', 'mannan'],
-    note: 'Indic-tuned synthesis & structured notes'
-  },
-  {
-    id: 'gemini-2.5-flash',
-    label: 'Gemini 2.5 Flash (Balanced)',
-    family: 'google',
-    stages: ['shruti', 'smaran', 'mannan'],
-    note: 'Fast multimodal audio + structured synthesis'
-  },
-  {
-    id: 'gemini-2.5-pro',
-    label: 'Gemini 2.5 Pro (Deep Synthesis)',
-    family: 'google',
-    stages: ['shruti', 'smaran', 'mannan'],
-    note: 'Highest depth for complex Samwad & Mannan'
-  },
-  {
-    id: 'gemini-2.5-flash-lite',
-    label: 'Gemini 2.5 Flash-Lite (Ultra-Fast)',
-    family: 'google',
-    stages: ['smaran', 'mannan'],
-    note: 'Low-latency structuring'
-  },
-  {
-    id: 'whisper-base',
-    label: 'Whisper Base (Offline Fast)',
-    family: 'local_llama',
-    stages: ['shruti'],
-    note: 'On-device offline transcription'
-  },
-  {
-    id: 'whisper-small',
-    label: 'Whisper Small (Offline Hinglish)',
-    family: 'local_llama',
-    stages: ['shruti'],
-    note: 'Higher offline accuracy for Hinglish'
+/** Populated dynamically from Yantra Kosh — zero hardcoded models */
+export const MODEL_CATALOG: CatalogModelEntry[] = [];
+
+const EMPTY_CATALOG: KoshCatalog = {
+  schemaVersion: '1.0.0',
+  updatedAt: null,
+  providers: [],
+  categories: {}
+};
+
+function mapCapabilitiesToStages(caps: string[] = []): DistillationStage[] {
+  const stages = new Set<DistillationStage>();
+  if (caps.includes('audio') || caps.includes('transcription')) {
+    stages.add('shruti');
   }
-];
+  if (caps.includes('chat') || caps.includes('reasoning') || caps.length === 0) {
+    stages.add('smaran');
+    stages.add('mannan');
+  }
+  return Array.from(stages);
+}
 
-const STAGE_CONFIG_STORAGE_KEY = 'saar_stage_model_config_v1';
+function hydrateModelCatalogArray(catalog: KoshCatalog): void {
+  MODEL_CATALOG.length = 0;
+  for (const prov of catalog.providers || []) {
+    for (const m of prov.models || []) {
+      if (m.active === false) continue;
+      MODEL_CATALOG.push({
+        id: m.id,
+        label: `${prov.name} · ${m.name}`,
+        family: prov.id,
+        providerName: prov.name,
+        baseUrl: prov.baseUrl,
+        authHeader: prov.authHeader || 'Authorization',
+        authPrefix: prov.authPrefix ?? 'Bearer',
+        stages: mapCapabilitiesToStages(m.capabilities),
+        tiers: m.tiers || [],
+        note: m.family ? `${m.family} · ${(m.capabilities || []).join(', ')}` : (m.capabilities || []).join(', ')
+      });
+    }
+  }
+}
 
-const DEFAULT_STAGE_ASSIGNMENT: StageModelAssignment = {
-  mode: 'deck',
-  family: 'google',
-  modelId: 'default',
-  customModelId: ''
+export function getCachedKoshCatalog(): KoshCatalog {
+  try {
+    const raw = window.localStorage.getItem(KOSH_CACHE_KEY);
+    if (!raw) return EMPTY_CATALOG;
+    const parsed = JSON.parse(raw) as KoshCatalog;
+    if (Array.isArray(parsed.providers)) {
+      hydrateModelCatalogArray(parsed);
+      return parsed;
+    }
+  } catch {
+    // ignore corrupt cache
+  }
+  return EMPTY_CATALOG;
+}
+
+export async function fetchYantraKoshCatalog(forceRefresh = false): Promise<KoshCatalog> {
+  const url = forceRefresh
+    ? `${YANTRA_KOSH_CATALOG_URL}?t=${Date.now()}`
+    : YANTRA_KOSH_CATALOG_URL;
+
+  try {
+    const res = await fetch(url, { cache: forceRefresh ? 'no-store' : 'default' });
+    if (!res.ok) {
+      throw new Error(`Yantra Kosh fetch failed (${res.status})`);
+    }
+    const catalog = (await res.json()) as KoshCatalog;
+    if (!Array.isArray(catalog.providers)) {
+      throw new Error('Invalid Yantra Kosh catalog format');
+    }
+    window.localStorage.setItem(KOSH_CACHE_KEY, JSON.stringify(catalog));
+    hydrateModelCatalogArray(catalog);
+    return catalog;
+  } catch (err) {
+    const cached = getCachedKoshCatalog();
+    if (cached.providers.length > 0) {
+      return cached;
+    }
+    throw err;
+  }
+}
+
+export function resolveProviderFromKosh(providerId: string): KoshProvider | undefined {
+  const catalog = getCachedKoshCatalog();
+  const target = providerId.toLowerCase().trim();
+  return catalog.providers.find(
+    (p) => p.id.toLowerCase() === target || p.name.toLowerCase() === target
+  );
+}
+
+// Hydrate synchronously from cache on module load, then refresh in background
+if (typeof window !== 'undefined') {
+  getCachedKoshCatalog();
+  fetchYantraKoshCatalog(false).catch(() => {});
+}
+
+const EMPTY_STAGE_ASSIGNMENT: StageModelAssignment = {
+  mode: 'override',
+  family: '',
+  modelId: '',
+  customModelId: '',
+  slots: []
 };
 
 export const DEFAULT_PER_STAGE_CONFIG: PerStageModelConfig = {
-  shruti: { ...DEFAULT_STAGE_ASSIGNMENT, family: 'sarvam', modelId: 'saarika:v2.5' },
-  smaran: { ...DEFAULT_STAGE_ASSIGNMENT, family: 'google', modelId: 'gemini-2.5-flash' },
-  mannan: { ...DEFAULT_STAGE_ASSIGNMENT, family: 'google', modelId: 'gemini-2.5-pro' }
+  shruti: { ...EMPTY_STAGE_ASSIGNMENT, slots: [] },
+  smaran: { ...EMPTY_STAGE_ASSIGNMENT, slots: [] },
+  mannan: { ...EMPTY_STAGE_ASSIGNMENT, slots: [] }
 };
 
 export function loadPerStageModelConfig(): PerStageModelConfig {
@@ -137,6 +215,35 @@ export function savePerStageModelConfig(cfg: PerStageModelConfig): void {
   }
 }
 
+export function loadDynamicProviderKeys(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(DYNAMIC_KEYS_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveDynamicProviderKey(providerId: string, apiKey: string): void {
+  const all = loadDynamicProviderKeys();
+  if (apiKey.trim()) {
+    all[providerId] = apiKey.trim();
+  } else {
+    delete all[providerId];
+  }
+  window.localStorage.setItem(DYNAMIC_KEYS_STORAGE_KEY, JSON.stringify(all));
+}
+
+function resolveApiKeyForProvider(providerId: string, keys: ByokKeys): string {
+  const dynamic = loadDynamicProviderKeys();
+  if (dynamic[providerId]?.trim()) return dynamic[providerId].trim();
+
+  const lower = providerId.toLowerCase();
+  if (lower === 'sarvam' && keys.sarvamApiKey?.trim()) return keys.sarvamApiKey.trim();
+  if (lower === 'google' && keys.googleApiKey?.trim()) return keys.googleApiKey.trim();
+  return '';
+}
+
 export function resolveStageExecution(
   stage: DistillationStage,
   deckFamily: ModelFamily,
@@ -148,38 +255,41 @@ export function resolveStageExecution(
   tier: LadderTier;
   modelId: string;
   apiKey: string;
+  baseUrl?: string;
+  authHeader?: string;
+  authPrefix?: string;
+  effortTier?: EffortTier;
 } {
   const assignment = stageConfig[stage];
   const effectiveFamily: ModelFamily =
-    assignment.mode === 'override' ? assignment.family : deckFamily;
+    assignment.mode === 'override' && assignment.family ? assignment.family : deckFamily;
 
   const isOffline = effectiveFamily === 'local_llama';
   const effectiveTier: LadderTier = isOffline ? 1 : deckTier;
-  const apiKey =
-    effectiveFamily === 'sarvam'
-      ? keys.sarvamApiKey.trim()
-      : effectiveFamily === 'google'
-      ? keys.googleApiKey.trim()
-      : '';
+  const apiKey = isOffline ? '' : resolveApiKeyForProvider(effectiveFamily, keys);
 
-  const chosenModel =
-    assignment.customModelId.trim() ||
-    (assignment.mode === 'override' ? assignment.modelId : 'default') ||
-    'default';
+  const chosenModel = (
+    assignment.customModelId?.trim() ||
+    assignment.modelId?.trim() ||
+    ''
+  );
+
+  const provider = resolveProviderFromKosh(effectiveFamily);
 
   return {
     family: effectiveFamily,
     tier: effectiveTier,
     modelId: chosenModel,
-    apiKey
+    apiKey,
+    baseUrl: provider?.baseUrl,
+    authHeader: provider?.authHeader,
+    authPrefix: provider?.authPrefix,
+    effortTier: assignment.effortTier
   };
 }
 
 /**
- * Resilient Smaran runner:
- * 1. Runs with the resolved stage model & retry on transient errors.
- * 2. If Sarvam fails and a Google Gemini key is configured, automatically fails over to Gemini.
- * 3. Guarantees a structured fallback reflection if all cloud calls fail so transcripts are never lost.
+ * Direct Smaran runner — executes the exact selected model with zero silent fallbacks.
  */
 export async function runSmaranResilient(
   shruti: ShrutiArtifact,
@@ -190,70 +300,39 @@ export async function runSmaranResilient(
     modelId: string;
     apiKey: string;
     keys: ByokKeys;
+    baseUrl?: string;
+    authHeader?: string;
+    authPrefix?: string;
+    effortTier?: EffortTier;
   },
   providerClient: CommonProviderClient
 ): Promise<SmaranArtifact> {
-  const { tier, posture, family, modelId, apiKey, keys } = opts;
+  const { tier, posture, family, modelId, apiKey, baseUrl, authHeader, authPrefix, effortTier } = opts;
 
-  try {
-    return await runSmaran(
-      shruti,
-      {
-        tier,
-        posture,
-        providerConfig: { family, modelId, apiKey }
-      },
-      providerClient
-    );
-  } catch (primaryErr) {
-    // Retry once with 'default' modelId if a specific model ID rejected the request
-    if (modelId !== 'default' && apiKey) {
-      try {
-        return await runSmaran(
-          shruti,
-          {
-            tier,
-            posture,
-            providerConfig: { family, modelId: 'default', apiKey }
-          },
-          providerClient
-        );
-      } catch {
-        // continue to cross-provider failover
-      }
+  if (tier === 2) {
+    if (!family || !modelId || modelId === 'default') {
+      throw new Error('No model selected for Smaran. Choose a model from Yantra Kosh in Settings.');
     }
-
-    // Failover to Gemini if Sarvam failed and user has a Google key saved
-    const googleKey = keys.googleApiKey.trim();
-    if (family === 'sarvam' && googleKey) {
-      try {
-        return await runSmaran(
-          shruti,
-          {
-            tier: 2,
-            posture,
-            providerConfig: { family: 'google', modelId: 'default', apiKey: googleKey }
-          },
-          providerClient
-        );
-      } catch {
-        // fall through to offline/deterministic fallback
-      }
-    }
-
-    // Final safety net: offline tier-1 structured distillation so Smaran never silently drops
-    try {
-      return await runSmaran(
-        shruti,
-        {
-          tier: 1,
-          posture,
-          providerConfig: { family: 'local_llama', modelId: 'default', apiKey: '' }
-        },
-        providerClient
-      );
-    } catch {
-      throw primaryErr;
+    if (!apiKey.trim()) {
+      throw new Error(`No API key saved in Vault for provider "${family}".`);
     }
   }
+
+  return runSmaran(
+    shruti,
+    {
+      tier,
+      posture,
+      providerConfig: {
+        family,
+        modelId,
+        apiKey,
+        baseUrl,
+        authHeader,
+        authPrefix,
+        effortTier
+      }
+    },
+    providerClient
+  );
 }
