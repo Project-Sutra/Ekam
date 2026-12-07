@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ApiProtocol,
-  ModelRegistryPanel,
   ModelSpec,
   StorageProvider,
   VaultPanel,
@@ -34,12 +33,15 @@ interface DriveFolderItem {
 
 type ConsoleTab = 'registry' | 'keys' | 'routing';
 type VaultActionPanel = 'none' | 'new' | 'open' | 'save';
+type ExtendedStage = SaarStage | 'translation';
+type ExtendedAssignments = Partial<Record<ExtendedStage, { labId: string; modelId: string }>>;
 
-const STAGES: Array<{ key: SaarStage; label: string; hint: string }> = [
+const STAGES: Array<{ key: ExtendedStage; label: string; hint: string }> = [
   { key: 'shruti', label: 'Shruti (Capture & Transcription)', hint: 'Speech-to-text and audio intake' },
   { key: 'smaran', label: 'Smaran (Structuring & Recall)', hint: 'Clean notes, tags, and summaries' },
   { key: 'mannan', label: 'Mannan (Deep Reflection)', hint: 'Synthesis, patterns, and insights' },
   { key: 'manthan', label: 'Manthan (Group Churn & Synthesis)', hint: 'Collaborative synthesis across shared tapes' },
+  { key: 'translation', label: 'Translation', hint: 'Translate transcripts, reflections, and syntheses' },
 ];
 
 const STORAGE_TARGETS: Array<{ value: StorageProvider; label: string }> = [
@@ -52,10 +54,9 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
   onVaultChange,
   onSwitchWorkspace,
 }) => {
-  // Sequence: 1. Model Registry -> 2. API Keys -> 3. Process Allocation
   const [activeConsoleTab, setActiveConsoleTab] = useState<ConsoleTab>('registry');
-  const [assignments, setAssignments] = useState<StageModelAssignment>(() =>
-    (saarVault.getStageAssignments?.() as StageModelAssignment) || {}
+  const [assignments, setAssignments] = useState<ExtendedAssignments>(() =>
+    (saarVault.getStageAssignments?.() as ExtendedAssignments) || {}
   );
   const [routingFeedback, setRoutingFeedback] = useState('');
   const [isSavingRouting, setIsSavingRouting] = useState(false);
@@ -83,7 +84,8 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
   const [loadingFolders, setLoadingFolders] = useState(false);
   const [newSubfolderName, setNewSubfolderName] = useState('');
 
-  // Owner-only Add Custom Model form state
+  // Curated Model Registry state (Tab 1)
+  const [selectedKoshModelId, setSelectedKoshModelId] = useState('');
   const [showAddModel, setShowAddModel] = useState(false);
   const [customLabId, setCustomLabId] = useState('');
   const [customLabName, setCustomLabName] = useState('');
@@ -97,7 +99,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
     saarVault
       .fetchGlobalCatalog(true)
       .then(() => {
-        setAssignments((saarVault.getStageAssignments?.() as StageModelAssignment) || {});
+        setAssignments((saarVault.getStageAssignments?.() as ExtendedAssignments) || {});
         setVersionTick((v: number) => v + 1);
       })
       .catch(() => {});
@@ -109,6 +111,21 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
     : undefined;
   const isUnlocked = saarVault.isVaultUnlocked();
   const isOwner = saarVault.getRole() === 'owner';
+
+  // Active curated models in this Key Vault vs. available in Yantra Kosh
+  const activeModels = saarVault.listAllModels();
+  const activeModelIds = new Set(activeModels.map((m) => m.id));
+  const catalog = saarVault.getCachedCatalog();
+  const availableFromKosh: Array<{ labId: string; labName: string; model: ModelSpec }> = [];
+  if (catalog?.labs) {
+    for (const lab of catalog.labs) {
+      for (const m of lab.models) {
+        if (!activeModelIds.has(m.id)) {
+          availableFromKosh.push({ labId: lab.id, labName: lab.name, model: m });
+        }
+      }
+    }
+  }
 
   const loadDriveFolders = async (parentId: string) => {
     const token = saarAuth.getSession()?.accessToken;
@@ -226,7 +243,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
       );
       setVaultPassphrase('');
       setVaultAction('none');
-      setAssignments((saarVault.getStageAssignments?.() as StageModelAssignment) || {});
+      setAssignments((saarVault.getStageAssignments?.() as ExtendedAssignments) || {});
       setVersionTick((v) => v + 1);
       onVaultChange?.();
       setVaultBarMsg(`Unlocked Key Vault from ${vaultProvider} / ${cleanFolder || 'Drive'}.`);
@@ -255,6 +272,33 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
       setVaultBarMsg(`Error: ${(err as Error).message || 'Failed to save Key Vault.'}`);
     } finally {
       setVaultBusy(false);
+    }
+  };
+
+  const handleRemoveModelFromVault = async (modelId: string) => {
+    if (!isOwner) return;
+    try {
+      saarVault.toggleModelEnabled(modelId, false);
+      await saarVault.saveOwnerVault();
+      setVersionTick((v) => v + 1);
+      onVaultChange?.();
+      setVaultBarMsg(`Removed "${modelId}" from this Key Vault (Yantra Kosh catalog unchanged).`);
+    } catch (err) {
+      setVaultBarMsg(`Error: ${(err as Error).message || 'Could not remove model.'}`);
+    }
+  };
+
+  const handleAddKoshModelToVault = async () => {
+    if (!isOwner || !selectedKoshModelId) return;
+    try {
+      saarVault.toggleModelEnabled(selectedKoshModelId, true);
+      await saarVault.saveOwnerVault();
+      setSelectedKoshModelId('');
+      setVersionTick((v) => v + 1);
+      onVaultChange?.();
+      setVaultBarMsg('Model added to this Key Vault.');
+    } catch (err) {
+      setVaultBarMsg(`Error: ${(err as Error).message || 'Could not add model.'}`);
     }
   };
 
@@ -287,15 +331,15 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
       setShowAddModel(false);
       setVersionTick((v) => v + 1);
       onVaultChange?.();
-      setVaultBarMsg('Custom model added to Model Registry and saved in Key Vault.');
+      setVaultBarMsg('Custom model added to this Key Vault.');
     } catch (err) {
       setVaultBarMsg(`Error: ${(err as Error).message || 'Could not add custom model.'}`);
     }
   };
 
-  const handleAssignModel = (stage: SaarStage, compositeValue: string) => {
+  const handleAssignModel = (stage: ExtendedStage, compositeValue: string) => {
     if (!isOwner) return;
-    const next: StageModelAssignment = { ...assignments };
+    const next: ExtendedAssignments = { ...assignments };
     if (!compositeValue) {
       delete next[stage];
     } else {
@@ -312,7 +356,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
     setRoutingFeedback('');
     try {
       saarVault.setStageAssignments?.(assignments as Record<string, { labId: string; modelId: string }>);
-      saveStageAssignments(assignments);
+      saveStageAssignments(assignments as StageModelAssignment);
       await saarVault.saveOwnerVault();
       onVaultChange?.();
       setRoutingFeedback('Process-to-model allocation saved inside your encrypted Key Vault.');
@@ -327,6 +371,13 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
     saarVault.lockVault?.();
     saarAuth.signOut();
     window.location.reload();
+  };
+
+  const getStageOptions = (stage: ExtendedStage): StageOptionItem[] => {
+    if (stage === 'translation') {
+      return saarVault.getEnabledModelsForStage('chat');
+    }
+    return getModelsForSaarStage(stage);
   };
 
   const inputStyle: React.CSSProperties = {
@@ -691,34 +742,118 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         </button>
       </div>
 
-      {/* Tab 1: Model Registry (Owner-Editable + Add Custom Model) */}
+      {/* Tab 1: Curated Key Vault Model Registry (Active List + Add from Kosh + Add Custom) */}
       {activeConsoleTab === 'registry' && (
-        <div style={{ display: 'grid', gap: '0.75rem' }}>
-          {!isOwner ? (
-            <div
-              style={{
-                padding: '10px 12px',
-                borderRadius: '8px',
-                border: '1px solid #D6CFC4',
-                background: '#F4EFE4',
-                fontSize: '12.5px',
-                color: '#5C5248',
-              }}
-            >
-              Shared Access Mode (Read-Only): Model selection is controlled by the Key Vault owner.
+        <section
+          key={versionTick}
+          style={{
+            padding: '16px',
+            border: '1px solid #D6CFC4',
+            borderRadius: '10px',
+            background: '#FAF7F0',
+            display: 'grid',
+            gap: '12px',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <div>
+              <h3 style={{ margin: 0, fontFamily: 'Garamond, "EB Garamond", Georgia, serif', fontSize: '20px' }}>
+                Active Models in This Key Vault ({activeModels.length})
+              </h3>
+              <div style={{ fontSize: '12px', color: '#635B52' }}>
+                {isOwner
+                  ? 'Add or remove models for this Key Vault without modifying the global Yantra Kosh catalog.'
+                  : 'Shared Access Mode (Read-Only): Model roster is controlled by the Key Vault owner.'}
+              </div>
             </div>
-          ) : (
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            {isOwner && (
               <button
                 type="button"
                 className="saar-btn saar-btn-sm"
                 onClick={() => setShowAddModel((v) => !v)}
               >
-                {showAddModel ? 'Close Add Model' : '+ Add Custom Model'}
+                {showAddModel ? 'Close Custom Form' : '+ Add Custom Model'}
+              </button>
+            )}
+          </div>
+
+          {/* Active Models Compact Rows */}
+          {activeModels.length === 0 ? (
+            <p style={{ margin: 0, fontSize: '13px', color: '#635B52' }}>
+              No active models in this Key Vault. Add one from Yantra Kosh or add a custom model below.
+            </p>
+          ) : (
+            <div style={{ display: 'grid', gap: '6px' }}>
+              {activeModels.map((m) => (
+                <div
+                  key={m.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '8px 12px',
+                    borderRadius: '7px',
+                    border: '1px solid #E5DED2',
+                    background: '#FBF8F1',
+                  }}
+                >
+                  <div>
+                    <strong style={{ fontSize: '13px', color: '#2B2622' }}>{m.label}</strong>
+                    <div style={{ fontSize: '11.5px', color: '#756C62' }}>
+                      ID: {m.id} · {m.capabilities.join(', ')}
+                    </div>
+                  </div>
+                  {isOwner && (
+                    <button
+                      type="button"
+                      className="saar-btn saar-btn-sm saar-btn-ghost"
+                      onClick={() => void handleRemoveModelFromVault(m.id)}
+                      title="Remove from this Key Vault"
+                    >
+                      ✕ Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Add Back From Yantra Kosh Dropdown (Owner Only) */}
+          {isOwner && availableFromKosh.length > 0 && (
+            <div
+              style={{
+                display: 'flex',
+                gap: '8px',
+                alignItems: 'center',
+                paddingTop: '8px',
+                borderTop: '1px solid #E5DED2',
+              }}
+            >
+              <select
+                value={selectedKoshModelId}
+                onChange={(e) => setSelectedKoshModelId(e.target.value)}
+                style={{ ...inputStyle, flex: 1 }}
+              >
+                <option value="">-- Add a model from Yantra Kosh --</option>
+                {availableFromKosh.map(({ labName, model }) => (
+                  <option key={model.id} value={model.id}>
+                    {labName} — {model.label} ({model.capabilities.join(', ')})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="saar-btn saar-btn-terracotta saar-btn-sm"
+                disabled={!selectedKoshModelId}
+                onClick={() => void handleAddKoshModelToVault()}
+              >
+                + Add
               </button>
             </div>
           )}
 
+          {/* Add Custom Model Form (Owner Only) */}
           {isOwner && showAddModel && (
             <div
               style={{
@@ -730,13 +865,13 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                 gap: '8px',
               }}
             >
-              <strong style={{ fontSize: '13px' }}>Add Custom Provider / Model</strong>
+              <strong style={{ fontSize: '13px' }}>Add Custom Provider / Model (Saved in Key Vault)</strong>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                 <input
                   type="text"
                   value={customLabId}
                   onChange={(e) => setCustomLabId(e.target.value)}
-                  placeholder="Provider ID (e.g. openai, groq)"
+                  placeholder="Provider ID (e.g. google, openai)"
                   style={inputStyle}
                 />
                 <input
@@ -750,7 +885,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                   type="text"
                   value={customModelId}
                   onChange={(e) => setCustomModelId(e.target.value)}
-                  placeholder="Model ID (e.g. gpt-4o-mini)"
+                  placeholder="Model ID (e.g. gemini-4-hydrogen)"
                   style={inputStyle}
                 />
                 <input
@@ -764,7 +899,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                   type="text"
                   value={customBaseUrl}
                   onChange={(e) => setCustomBaseUrl(e.target.value)}
-                  placeholder="Base URL (optional if known provider)"
+                  placeholder="Base URL (optional for known providers)"
                   style={inputStyle}
                 />
                 <select
@@ -780,9 +915,9 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                   onChange={(e) => setCustomProtocol(e.target.value as ApiProtocol)}
                   style={inputStyle}
                 >
-                  <option value="openai-compatible">OpenAI-Compatible</option>
-                  <option value="sarvam">Sarvam</option>
                   <option value="google-gemini">Google Gemini</option>
+                  <option value="sarvam">Sarvam</option>
+                  <option value="openai-compatible">OpenAI-Compatible</option>
                   <option value="anthropic">Anthropic</option>
                 </select>
               </div>
@@ -797,20 +932,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
               </div>
             </div>
           )}
-
-          <div style={!isOwner ? { pointerEvents: 'none', opacity: 0.7 } : undefined}>
-            <ModelRegistryPanel
-              vaultManager={saarVault}
-              onRegistryChange={() => {
-                if (isOwner) {
-                  void saarVault.saveOwnerVault().catch(() => {});
-                }
-                setVersionTick((v: number) => v + 1);
-                onVaultChange?.();
-              }}
-            />
-          </div>
-        </div>
+        </section>
       )}
 
       {/* Tab 2: Selected Models & API Keys (Dynamically populated from Tab 1) */}
@@ -819,14 +941,14 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
           auth={saarAuth}
           vaultManager={saarVault}
           onVaultStateChange={() => {
-            setAssignments((saarVault.getStageAssignments?.() as StageModelAssignment) || {});
+            setAssignments((saarVault.getStageAssignments?.() as ExtendedAssignments) || {});
             setVersionTick((v: number) => v + 1);
             onVaultChange?.();
           }}
         />
       )}
 
-      {/* Tab 3: Process Allocation (Owner-Only Edits + Explicit Save to Key Vault) */}
+      {/* Tab 3: Process Allocation (Includes Translation + Explicit Save to Key Vault) */}
       {activeConsoleTab === 'routing' && (
         <section
           key={versionTick}
@@ -869,7 +991,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
 
           <div style={{ display: 'grid', gap: '0.85rem' }}>
             {STAGES.map(({ key, label, hint }) => {
-              const options: StageOptionItem[] = getModelsForSaarStage(key);
+              const options: StageOptionItem[] = getStageOptions(key);
               const currentVal = assignments[key]
                 ? `${assignments[key]!.labId}::${assignments[key]!.modelId}`
                 : '';
