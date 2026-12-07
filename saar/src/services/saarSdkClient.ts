@@ -35,7 +35,7 @@ export const saarStorage = new ByodStorage(saarAuth);
 export const saarVault = new VaultManager(
   saarAuth,
   saarStorage,
-  'https://project-yantra.github.io/yantra-sdk/global-models.json'
+  'https://project-yantra.github.io/yantra-kosh/catalog.json'
 );
 
 export function getActiveWorkspace(): WorkspaceConfig | null {
@@ -133,3 +133,6 @@ export async function publishSaarDraftToShared(
 ): Promise<ContentManifestItem> {
   return saarVault.publishDraftToSharedFolder(draft, content, sharedFolderId, targetProvider);
 }
+```[cite: 15]
+
+Commit **`VaultManager.ts`** to `Project-Yantra/yantra-sdk` first, then commit this **`saarSdkClient.ts`** to `Project-Sutra/Ekam`.
