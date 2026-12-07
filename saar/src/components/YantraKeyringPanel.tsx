@@ -48,8 +48,10 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
 
   const activeWs = getActiveWorkspace();
   const isUnlocked = saarVault.isVaultUnlocked();
+  const isOwner = saarVault.getRole() === 'owner';
 
   const handleAssignModel = (stage: SaarStage, compositeValue: string) => {
+    if (!isOwner) return;
     const next: StageModelAssignment = { ...assignments };
     if (!compositeValue) {
       delete next[stage];
@@ -87,7 +89,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
               color: '#756C62',
             }}
           >
-            ACTIVE WORKSPACE
+            ACTIVE WORKSPACE · {isOwner ? 'KEY VAULT OWNER' : 'SHARED ACCESS (READ-ONLY)'}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
             <span
@@ -154,7 +156,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         </button>
       </div>
 
-      {/* Tab 1: API Keys & Invites */}
+      {/* Tab 1: API Keys & Key Vault Save Location (Owner-Only Save) */}
       {activeConsoleTab === 'keys' && (
         <VaultPanel
           auth={saarAuth}
@@ -166,18 +168,36 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         />
       )}
 
-      {/* Tab 2: Dedicated Model Registry UI */}
+      {/* Tab 2: Dedicated Model Registry UI (Owner-Only Edits) */}
       {activeConsoleTab === 'registry' && (
-        <ModelRegistryPanel
-          vaultManager={saarVault}
-          onRegistryChange={() => {
-            setVersionTick((v: number) => v + 1);
-            onVaultChange?.();
-          }}
-        />
+        <div style={{ display: 'grid', gap: '0.75rem' }}>
+          {!isOwner && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: '8px',
+                border: '1px solid #D6CFC4',
+                background: '#F4EFE4',
+                fontSize: '12.5px',
+                color: '#5C5248',
+              }}
+            >
+              Shared Access Mode: Model selection is controlled by the Key Vault owner.
+            </div>
+          )}
+          <div style={!isOwner ? { pointerEvents: 'none', opacity: 0.7 } : undefined}>
+            <ModelRegistryPanel
+              vaultManager={saarVault}
+              onRegistryChange={() => {
+                setVersionTick((v: number) => v + 1);
+                onVaultChange?.();
+              }}
+            />
+          </div>
+        </div>
       )}
 
-      {/* Tab 3: Stage Model Routing */}
+      {/* Tab 3: Stage Model Routing (Owner-Only Edits) */}
       {activeConsoleTab === 'routing' && (
         <section
           key={versionTick}
@@ -198,8 +218,9 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
             Stage Model Routing
           </h3>
           <p style={{ marginTop: 0, fontSize: '0.9rem', color: '#5C5248' }}>
-            Assign which active model powers each stage. Only models enabled in your Model Registry
-            and unlocked vault appear below.
+            {isOwner
+              ? 'Assign which active model powers each stage. Only models enabled in your Model Registry and unlocked vault appear below.'
+              : 'Shared Access Mode (Read-Only): Process-to-model mappings are determined by the Key Vault owner.'}
           </p>
 
           <div style={{ display: 'grid', gap: '0.85rem' }}>
@@ -226,6 +247,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                   </label>
                   <select
                     value={currentVal}
+                    disabled={!isOwner}
                     onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
                       handleAssignModel(key, e.target.value)
                     }
@@ -233,8 +255,9 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                       padding: '0.55rem',
                       borderRadius: '6px',
                       border: '1px solid #C8BFB2',
-                      background: '#FBF8F1',
+                      background: isOwner ? '#FBF8F1' : '#EFECE4',
                       color: '#2B2622',
+                      cursor: isOwner ? 'pointer' : 'not-allowed',
                     }}
                   >
                     <option value="">-- Select Model --</option>
