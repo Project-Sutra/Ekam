@@ -133,6 +133,3 @@ export async function publishSaarDraftToShared(
 ): Promise<ContentManifestItem> {
   return saarVault.publishDraftToSharedFolder(draft, content, sharedFolderId, targetProvider);
 }
-```[cite: 15]
-
-Commit **`VaultManager.ts`** to `Project-Yantra/yantra-sdk` first, then commit this **`saarSdkClient.ts`** to `Project-Sutra/Ekam`.
