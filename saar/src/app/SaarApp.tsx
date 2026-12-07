@@ -79,8 +79,27 @@ import {
   yantraAuth,
   yantraRegistry
 } from '../services/yantra';
+import {
+  loadWorkspaceArchiveFromCloud,
+  mergeArchiveStates,
+  saveWorkspaceArchiveToCloud,
+  uploadAudioToWorkspaceArchive
+} from '../services/workspaceArchive';
 
 const mockSource = new MockKshanaClipSource();
+
+const TRANSLATE_LANGUAGES: Array<{ code: string; label: string }> = [
+  { code: 'hi-IN', label: 'Hindi' },
+  { code: 'en-IN', label: 'English' },
+  { code: 'mr-IN', label: 'Marathi' },
+  { code: 'ta-IN', label: 'Tamil' },
+  { code: 'te-IN', label: 'Telugu' },
+  { code: 'bn-IN', label: 'Bengali' },
+  { code: 'gu-IN', label: 'Gujarati' },
+  { code: 'kn-IN', label: 'Kannada' },
+  { code: 'ml-IN', label: 'Malayalam' },
+  { code: 'pa-IN', label: 'Punjabi' }
+];
 
 type ActiveTab = 'vault' | 'manthan' | 'settings';
 type RunMode = 'shruti_only' | 'shruti_smaran' | 'all_3';
@@ -148,6 +167,7 @@ export const SaarApp: React.FC = () => {
   const [recSeconds, setRecSeconds] = useState<number>(0);
   const [postureSelection, setPostureSelection] = useState<PostureSelection>('auto');
   const [languageHint, setLanguageHint] = useState<string>('auto');
+  const [targetTranslateLang, setTargetTranslateLang] = useState<string>('hi-IN');
   const [whisperModel, setWhisperModel] = useState<WhisperModelSize>('base');
   const [vyakhyaDiarize, setVyakhyaDiarize] = useState<boolean>(false);
   const [mixMode, setMixMode] = useState<'new' | 'existing'>('new');
@@ -230,6 +250,23 @@ export const SaarApp: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [recState]);
 
+  async function syncWorkspaceArchive() {
+    try {
+      const local = await loadVaultState();
+      const cloud = await loadWorkspaceArchiveFromCloud();
+      const merged = mergeArchiveStates(cloud, local);
+      setVault(merged);
+      await saveVaultState(merged);
+      if (merged.audios[0]) setSelectedAudioId((prev) => prev || merged.audios[0].id);
+      if (merged.mannans[0]) setTargetMannanId((prev) => prev || merged.mannans[0].id);
+      if (cloud) {
+        setStatusNote(`WORKSPACE ARCHIVE SYNCED (${merged.audios.length} tape(s)).`);
+      }
+    } catch {
+      // keep local archive if offline
+    }
+  }
+
   function syncModelsFromVault() {
     setShrutiModelId('');
     setSmaranModelId('');
@@ -267,6 +304,7 @@ export const SaarApp: React.FC = () => {
         appTitle="Saar"
         onWorkspaceReady={() => {
           syncModelsFromVault();
+          void syncWorkspaceArchive();
           setEntryGate('app');
         }}
         onSwitchAccount={handleGracefulLogout}
@@ -392,6 +430,7 @@ export const SaarApp: React.FC = () => {
     try {
       setVault(next);
       await saveVaultState(next);
+      void saveWorkspaceArchiveToCloud(next).catch(() => {});
       if (note) setStatusNote(note);
     } catch (err) {
       setStatusNote(`Error: ${err instanceof Error ? err.message : 'Save failed'}`);
@@ -412,6 +451,27 @@ export const SaarApp: React.FC = () => {
   }
 
   async function handleDeleteAudio(audio: AudioRecordItem) {
+    const choice = window.prompt(
+      `Cleanup "${audio.title}":\nType 1 to PURGE RAW AUDIO ONLY (keeps all Shruti/Smaran/Mannan text)\nType 2 to DELETE TAPE & ALL OUTPUTS permanently`,
+      '1'
+    );
+    if (!choice) return;
+    const trimmed = choice.trim();
+    if (trimmed === '1') {
+      if (audio.storagePath) {
+        await deleteAudioFileFromDisk(audio.storagePath);
+      }
+      const next: SaarVaultState = {
+        ...vault,
+        audios: vault.audios.map((a) =>
+          a.id === audio.id ? { ...a, sizeBytes: 0, storagePath: '' } : a
+        )
+      };
+      await persist(next, `PURGED RAW AUDIO FOR "${audio.title}" (transcripts preserved).`);
+      return;
+    }
+    if (trimmed !== '2') return;
+
     if (audio.storagePath) {
       await deleteAudioFileFromDisk(audio.storagePath);
     }
@@ -427,7 +487,7 @@ export const SaarApp: React.FC = () => {
     setSelectedShrutiIds((prev) =>
       prev.filter((id) => !vault.shrutis.some((s) => s.id === id && s.audioId === audio.id))
     );
-    await persist(next, `DELETED "${audio.title}".`);
+    await persist(next, `DELETED "${audio.title}" AND ALL OUTPUTS.`);
   }
 
   async function handleCycleTapePosture(audio: AudioRecordItem) {
@@ -745,9 +805,11 @@ export const SaarApp: React.FC = () => {
       item.id = `aud_${kshanClipId}_${Date.now()}`;
     }
 
+    void uploadAudioToWorkspaceArchive(item.id, file, file.name).catch(() => {});
     setVault((prev) => {
       const next: SaarVaultState = { ...prev, audios: [item, ...prev.audios] };
       saveVaultState(next).catch(() => {});
+      void saveWorkspaceArchiveToCloud(next).catch(() => {});
       return next;
     });
     setSelectedAudioId(item.id);
@@ -1083,17 +1145,14 @@ export const SaarApp: React.FC = () => {
       setStatusNote('Error: Unlock your Key Vault first.');
       return;
     }
-    const targetLang = window.prompt(
-      'Translate into which language? (e.g. Hindi, Marathi, Tamil, English, Spanish):',
-      'Hindi'
-    );
-    if (!targetLang || !targetLang.trim()) return;
-    const lang = targetLang.trim();
+    const selectedLangObj =
+      TRANSLATE_LANGUAGES.find((l) => l.code === targetTranslateLang) || TRANSLATE_LANGUAGES[0];
+    const lang = selectedLangObj.label;
 
     setIsProcessing(true);
     try {
-      setStatusNote(`TRANSLATING (${lang.toUpperCase()})...`);
-      const translated = await translateSaarText(text, lang);
+      setStatusNote(`TRANSLATING INTO ${lang.toUpperCase()}...`);
+      const translated = await translateSaarText(text, selectedLangObj.code);
       if (stage === 'shruti' && audioId) {
         const nextShruti = {
           id: `shr_tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1803,6 +1862,21 @@ export const SaarApp: React.FC = () => {
                     <option value="ta-IN">Tamil</option>
                     <option value="te-IN">Telugu</option>
                     <option value="bn-IN">Bengali</option>
+                  </select>
+                </label>
+
+                <label style={{ minWidth: 0, maxWidth: '100%' }}>
+                  TRANSLATE TO:{' '}
+                  <select
+                    className="saar-inline-select"
+                    value={targetTranslateLang}
+                    onChange={(e) => setTargetTranslateLang(e.target.value)}
+                  >
+                    {TRANSLATE_LANGUAGES.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.label}
+                      </option>
+                    ))}
                   </select>
                 </label>
 
