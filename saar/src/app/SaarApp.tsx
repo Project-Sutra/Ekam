@@ -162,17 +162,25 @@ export const SaarApp: React.FC = () => {
     'READY — Flip lever to REC/IMP or open Kshan Sync.'
   );
 
-  // Available models from Model Registry for each Saar stage
+  const isVaultOwner = yantraRegistry.getRole() === 'owner';
+
+  // Available models from Model Registry for each Saar stage (owner's assigned model is first)
   const shrutiModels = getModelsForSaarStage('01_shruti');
   const smaranModels = getModelsForSaarStage('02_smaran');
   const mannanModels = getModelsForSaarStage('03_mannan');
 
   const activeShrutiModelId =
-    shrutiModels.some((m) => m.id === shrutiModelId) ? shrutiModelId : shrutiModels[0]?.id || '';
+    isVaultOwner && shrutiModels.some((m) => m.id === shrutiModelId)
+      ? shrutiModelId
+      : shrutiModels[0]?.id || '';
   const activeSmaranModelId =
-    smaranModels.some((m) => m.id === smaranModelId) ? smaranModelId : smaranModels[0]?.id || '';
+    isVaultOwner && smaranModels.some((m) => m.id === smaranModelId)
+      ? smaranModelId
+      : smaranModels[0]?.id || '';
   const activeMannanModelId =
-    mannanModels.some((m) => m.id === mannanModelId) ? mannanModelId : mannanModels[0]?.id || '';
+    isVaultOwner && mannanModels.some((m) => m.id === mannanModelId)
+      ? mannanModelId
+      : mannanModels[0]?.id || '';
 
   const activeShrutiModel = yantraRegistry.getModel(activeShrutiModelId);
   const activeMannanModel = yantraRegistry.getModel(activeMannanModelId);
@@ -184,7 +192,7 @@ export const SaarApp: React.FC = () => {
       if (loaded.mannans[0]) setTargetMannanId(loaded.mannans[0].id);
     });
     yantraRegistry
-      .fetchGlobalCatalog()
+      .fetchGlobalCatalog(true)
       .then(() => setRegistryTick((t) => t + 1))
       .catch(() => {});
     registerSaarPwaServiceWorker();
@@ -222,6 +230,15 @@ export const SaarApp: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [recState]);
 
+  function handleGracefulLogout() {
+    yantraRegistry.lockVault?.();
+    yantraAuth.signOut();
+    setShowPlayer(false);
+    setPlaybackUrl(null);
+    setActiveTab('vault');
+    setEntryGate('auth');
+  }
+
   // --- 2-SCREEN ENTRY GATE (BEFORE SAAR MAIN DECK) ---
   if (entryGate === 'auth') {
     return (
@@ -245,10 +262,7 @@ export const SaarApp: React.FC = () => {
           setRegistryTick((t) => t + 1);
           setEntryGate('app');
         }}
-        onSwitchAccount={() => {
-          yantraAuth.signOut();
-          setEntryGate('auth');
-        }}
+        onSwitchAccount={handleGracefulLogout}
       />
     );
   }
@@ -819,14 +833,22 @@ export const SaarApp: React.FC = () => {
         } as unknown as ShrutiArtifact;
       }
 
-      let nextSmarans = vault.smarans;
-      let nextMannans = vault.mannans;
+      // Persist Shruti immediately so a downstream Smaran/Mannan error never loses the transcript
+      const afterShruti: SaarVaultState = {
+        ...vault,
+        shrutis: [shruti, ...vault.shrutis]
+      };
+      setActiveSheet('shruti');
+      await persist(afterShruti, `SHRUTI DONE via ${shruti.engineUsed}.`);
+
+      let nextSmarans = afterShruti.smarans;
+      let nextMannans = afterShruti.mannans;
 
       if (runMode === 'shruti_smaran' || runMode === 'all_3') {
         const smModel = yantraRegistry.getModel(activeSmaranModelId);
         setStatusNote(`SMARAN: Structuring via ${smModel?.label || 'Model'}...`);
         const smaran = await runSmaranViaModel(shruti.transcript, audio, shruti.id);
-        nextSmarans = [smaran, ...vault.smarans];
+        nextSmarans = [smaran, ...afterShruti.smarans];
 
         if (runMode === 'all_3') {
           const mnModel = yantraRegistry.getModel(activeMannanModelId);
@@ -844,19 +866,18 @@ export const SaarApp: React.FC = () => {
             sourceAudioIds: [audio.id],
             createdAt: new Date().toISOString()
           } as unknown as MannanSynthesis;
-          nextMannans = [mannan, ...vault.mannans];
+          nextMannans = [mannan, ...afterShruti.mannans];
           setTargetMannanId(mannan.id);
         }
-      }
 
-      const next: SaarVaultState = {
-        ...vault,
-        shrutis: [shruti, ...vault.shrutis],
-        smarans: nextSmarans,
-        mannans: nextMannans
-      };
-      setActiveSheet(runMode === 'all_3' ? 'mannan' : runMode === 'shruti_smaran' ? 'smaran' : 'shruti');
-      await persist(next, `DONE · "${audio.title}" via ${shruti.engineUsed}.`);
+        const finalVault: SaarVaultState = {
+          ...afterShruti,
+          smarans: nextSmarans,
+          mannans: nextMannans
+        };
+        setActiveSheet(runMode === 'all_3' ? 'mannan' : 'smaran');
+        await persist(finalVault, `DONE · "${audio.title}" via ${shruti.engineUsed}.`);
+      }
     } catch (err) {
       setStatusNote(`Error: ${err instanceof Error ? err.message : 'Processing failed'}`);
     } finally {
@@ -1342,6 +1363,15 @@ export const SaarApp: React.FC = () => {
             </button>
           </nav>
 
+          <button
+            type="button"
+            className="saar-btn saar-btn-sm"
+            onClick={handleGracefulLogout}
+            title="Lock Key Vault and sign out of Saar"
+          >
+            Log Out
+          </button>
+
           <div className="saar-braun-matrix" aria-hidden="true">
             {Array.from({ length: 18 }).map((_, i) => (
               <span key={i} />
@@ -1578,7 +1608,7 @@ export const SaarApp: React.FC = () => {
               </div>
             </div>
 
-            {/* Dynamic Model Selectors */}
+            {/* Dynamic Model Selectors (Read-Only in Shared Access Mode) */}
             <div className="saar-rocker-group">
               <div className="saar-meta-strip">
                 <label style={{ width: '100%' }}>
@@ -1586,6 +1616,7 @@ export const SaarApp: React.FC = () => {
                   <select
                     className="saar-inline-select"
                     value={activeShrutiModelId}
+                    disabled={!isVaultOwner}
                     onChange={(e) => setShrutiModelId(e.target.value)}
                   >
                     {shrutiModels.map((m) => (
@@ -1604,6 +1635,7 @@ export const SaarApp: React.FC = () => {
                     <select
                       className="saar-inline-select"
                       value={activeSmaranModelId}
+                      disabled={!isVaultOwner}
                       onChange={(e) => setSmaranModelId(e.target.value)}
                     >
                       {smaranModels.map((m) => (
@@ -1623,6 +1655,7 @@ export const SaarApp: React.FC = () => {
                     <select
                       className="saar-inline-select"
                       value={activeMannanModelId}
+                      disabled={!isVaultOwner}
                       onChange={(e) => setMannanModelId(e.target.value)}
                     >
                       {mannanModels.map((m) => (
@@ -1857,6 +1890,7 @@ export const SaarApp: React.FC = () => {
                   <select
                     className="saar-inline-select"
                     value={activeMannanModelId}
+                    disabled={!isVaultOwner}
                     onChange={(e) => setMannanModelId(e.target.value)}
                   >
                     {mannanModels.map((m) => (
