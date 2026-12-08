@@ -1162,12 +1162,15 @@ export const SaarApp: React.FC = () => {
       let translated: string;
       if (translationModelId) {
         const modelApi = new YantraModelAPI(yantraRegistry);
-        translated = await modelApi.translate({
+        const translatePayload = {
           modelCatalogId: translationModelId,
           text,
           targetLanguage: selectedLangObj.code,
           sourceLanguage: languageHint
-        });
+        };
+        translated = await modelApi.translate(
+          translatePayload as Parameters<YantraModelAPI['translate']>[0]
+        );
       } else {
         translated = await translateSaarText(text, selectedLangObj.code);
       }
