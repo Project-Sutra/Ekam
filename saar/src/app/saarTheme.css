@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400..700;1,400..700&family=Space+Mono:wght@400;700&display=swap');
+
 @font-face {
   font-family: 'SaarSerif';
   src: url('./fonts/LiberationSerif-Regular.ttf') format('truetype');
@@ -20,20 +22,6 @@
   font-display: swap;
 }
 @font-face {
-  font-family: 'SaarSans';
-  src: url('./fonts/LiberationSans-Regular.ttf') format('truetype');
-  font-weight: 400 500;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'SaarSans';
-  src: url('./fonts/LiberationSans-Bold.ttf') format('truetype');
-  font-weight: 600 700;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
   font-family: 'SaarMono';
   src: url('./fonts/LiberationMono-Regular.ttf') format('truetype');
   font-weight: 400;
@@ -49,26 +37,46 @@
 }
 
 :root {
-  --chassis-bg: #F4F1E8;
-  --deck-bg: #EBE6DC;
-  --deck-border: #D5CEC0;
-  --paper-bg: #FAF8F3;
-  --paper-border: #E5DFD2;
-  --aperture-bg: #1A1917;
-  --aperture-ink: #EDE8DC;
-  --ink: #1E1D1B;
-  --ink-muted: #6B655B;
-  --terracotta: #C2593F;
-  --terracotta-deep: #A4462F;
-  --saffron: #D99B26;
+  /* Sutra Labs Brand Manual — Chromatics of Dhyan */
+  --vibhuti-ash: #EFECE4;
+  --shweta-white: #FAF8F3;
+  --rudraksha-brown: #5C4033;
+  --masi-black: #1C1E21;
+  --kesari-saffron: #E87A36;
+  --chandan-ochre: #C29B38;
+  --agni-vermilion: #D8522B;
+
+  /* Semantic Surface & Grounding Tokens */
+  --chassis-bg: var(--vibhuti-ash);
+  --deck-bg: #E6E1D6;
+  --deck-border: rgba(92, 64, 51, 0.24);
+  --paper-bg: var(--shweta-white);
+  --paper-border: rgba(92, 64, 51, 0.18);
+  --aperture-bg: var(--masi-black);
+  --aperture-ink: var(--shweta-white);
+  --ink: var(--masi-black);
+  --ink-muted: rgba(92, 64, 51, 0.78);
+
+  /* Accent & Focal Bindu Tokens (preserving legacy variable names) */
+  --bindu-primary: var(--agni-vermilion);
+  --bindu-deep: #B8411E;
+  --terracotta: var(--agni-vermilion);
+  --terracotta-deep: #B8411E;
+  --saffron: var(--kesari-saffron);
+  --accent-saffron: var(--kesari-saffron);
+  --accent-ochre: var(--chandan-ochre);
+
   --rag-green: #2E7D4F;
-  --rag-amber: #C98218;
-  --rag-red: #B83A28;
-  --metal-top: #F7F4EE;
-  --metal-bottom: #E2DCD0;
-  --font-serif: 'SaarSerif', Georgia, 'Times New Roman', serif;
-  --font-sans: 'SaarSans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'SaarMono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --rag-amber: var(--chandan-ochre);
+  --rag-red: var(--agni-vermilion);
+
+  --metal-top: #FAF8F3;
+  --metal-bottom: #E4DEC9;
+
+  /* Sutra Labs Two-Voice Typography */
+  --font-serif: 'EB Garamond', 'SaarSerif', Georgia, 'Times New Roman', serif;
+  --font-sans: 'EB Garamond', 'SaarSerif', Georgia, serif;
+  --font-mono: 'Space Mono', 'SaarMono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 *, *::before, *::after {
@@ -83,7 +91,9 @@ html, body {
   max-width: 100%;
   background: var(--chassis-bg);
   color: var(--ink);
-  font-family: var(--font-sans);
+  font-family: var(--font-serif);
+  font-size: 16px;
+  line-height: 1.55;
   font-synthesis-weight: none;
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
@@ -141,27 +151,28 @@ html, body {
   min-height: 28px;
   flex-shrink: 0;
   border-radius: 50%;
-  border: 1.5px solid var(--terracotta);
+  border: 1.5px solid var(--rudraksha-brown);
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--paper-bg);
+  background: var(--shweta-white);
 }
 
 .saar-bindu-dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--terracotta);
+  background: var(--agni-vermilion);
 }
 
 .saar-title {
   font-family: var(--font-serif);
-  font-size: 27px;
+  font-size: 28px;
   font-weight: 700;
   letter-spacing: 0.01em;
-  line-height: 1;
+  line-height: 1.05;
   margin: 0;
+  color: var(--masi-black);
   white-space: nowrap;
 }
 
@@ -228,12 +239,12 @@ html, body {
 }
 
 .saar-link-pill.is-simulated {
-  border-color: rgba(201, 130, 24, 0.45);
-  color: var(--rag-amber);
+  border-color: rgba(194, 155, 56, 0.55);
+  color: var(--chandan-ochre);
 }
 .saar-link-pill.is-simulated i {
-  background: var(--rag-amber);
-  box-shadow: 0 0 6px rgba(201, 130, 24, 0.7);
+  background: var(--chandan-ochre);
+  box-shadow: 0 0 6px rgba(194, 155, 56, 0.7);
 }
 
 /* Top Navigation */
@@ -252,6 +263,7 @@ html, body {
 .saar-nav-btn {
   appearance: none;
   border: none;
+  border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--ink-muted);
   font-family: var(--font-mono);
@@ -267,9 +279,10 @@ html, body {
 }
 
 .saar-nav-btn.active {
-  background: var(--paper-bg);
-  color: var(--ink);
-  box-shadow: 0 1px 2px rgba(30, 29, 27, 0.12);
+  background: var(--shweta-white);
+  color: var(--masi-black);
+  border-bottom-color: var(--kesari-saffron);
+  box-shadow: 0 1px 2px rgba(28, 30, 33, 0.12);
 }
 
 /* Top-Right Braun Dieter Rams Dot Matrix */
@@ -285,7 +298,7 @@ html, body {
   width: 3.5px;
   height: 3.5px;
   border-radius: 50%;
-  background: var(--ink);
+  background: var(--rudraksha-brown);
 }
 
 @media (max-width: 640px) {
@@ -322,7 +335,7 @@ html, body {
   max-width: 100%;
   width: 100%;
   overflow: hidden;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 2px 6px rgba(30, 29, 27, 0.05);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 2px 6px rgba(28, 30, 33, 0.05);
 }
 
 /* Recessed Dark Streaming Aperture */
@@ -348,7 +361,7 @@ html, body {
   font-size: 9px;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: #A8A196;
+  color: #B4ABA0;
   padding-bottom: 7px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.09);
   margin-bottom: 8px;
@@ -386,8 +399,8 @@ html, body {
 }
 
 .saar-led-dot.on {
-  background: var(--saffron);
-  box-shadow: 0 0 6px rgba(217, 155, 38, 0.8);
+  background: var(--kesari-saffron);
+  box-shadow: 0 0 6px rgba(232, 122, 54, 0.8);
 }
 
 .saar-aperture-stream {
@@ -422,7 +435,7 @@ html, body {
 
 .saar-vu span {
   width: 3px;
-  background: var(--saffron);
+  background: var(--kesari-saffron);
   border-radius: 1px;
   animation: saarVu 0.85s ease-in-out infinite alternate;
 }
@@ -446,7 +459,7 @@ html, body {
 }
 
 .saar-mini-rag {
-  background: rgba(250, 248, 243, 0.72);
+  background: rgba(250, 248, 243, 0.82);
   border: 1px solid var(--deck-border);
   border-radius: 7px;
   padding: 6px 8px;
@@ -522,16 +535,16 @@ html, body {
 }
 
 .saar-dial-label.active {
-  color: var(--terracotta);
+  color: var(--agni-vermilion);
 }
 
 .saar-knob {
   width: 62px;
   height: 62px;
   border-radius: 50%;
-  border: 1.5px solid #BEB6A6;
-  background: radial-gradient(circle at 32% 28%, #FAF8F4 0%, #DFD9CC 68%, #CFC8B8 100%);
-  box-shadow: 0 3px 8px rgba(30, 29, 27, 0.16), inset 0 1px 1px rgba(255, 255, 255, 0.85);
+  border: 1.5px solid rgba(92, 64, 51, 0.35);
+  background: radial-gradient(circle at 32% 28%, #FAF8F3 0%, #E2DBD0 68%, #CFC6B8 100%);
+  box-shadow: 0 3px 8px rgba(28, 30, 33, 0.16), inset 0 1px 1px rgba(255, 255, 255, 0.85);
   position: relative;
   cursor: pointer;
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
@@ -546,7 +559,7 @@ html, body {
   width: 3.5px;
   height: 14px;
   border-radius: 2px;
-  background: var(--terracotta);
+  background: var(--agni-vermilion);
 }
 
 .saar-knob-caption {
@@ -578,7 +591,7 @@ html, body {
   align-items: center;
   gap: 7px;
   background: #DFD9CC;
-  border: 1px solid #C8C0B0;
+  border: 1px solid var(--deck-border);
   border-radius: 8px;
   padding: 5px 8px;
   box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.08);
@@ -592,7 +605,7 @@ html, body {
   width: 20px;
   height: 36px;
   border-radius: 10px;
-  background: #23201d;
+  background: var(--masi-black);
   box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.65);
 }
 
@@ -602,7 +615,7 @@ html, body {
   width: 15px;
   height: 16px;
   border-radius: 8px;
-  background: linear-gradient(180deg, #f3efe8 0%, #bfb8aa 100%);
+  background: linear-gradient(180deg, #FAF8F3 0%, #C8BEB0 100%);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.45);
   transition: top 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -621,7 +634,7 @@ html, body {
 }
 
 .saar-lever-labels .is-selected {
-  color: var(--terracotta);
+  color: var(--agni-vermilion);
   font-weight: 700;
 }
 
@@ -632,7 +645,7 @@ html, body {
   min-width: 0;
 }
 
-/* Metallic Buttons & Tactile 3D Terracotta Primary */
+/* Tactile Buttons & Primary Agni Vermilion Capture Trigger */
 .saar-btn {
   appearance: none;
   display: inline-flex;
@@ -644,14 +657,14 @@ html, body {
   min-width: 0;
   max-width: 100%;
   border-radius: 7px;
-  border: 1px solid #C8C0B0;
+  border: 1px solid var(--deck-border);
   background: linear-gradient(180deg, var(--metal-top) 0%, var(--metal-bottom) 100%);
   color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 12px;
+  font-family: var(--font-serif);
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 2px 0 #BDB5A5, 0 2px 4px rgba(30, 29, 27, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  box-shadow: 0 2px 0 rgba(92, 64, 51, 0.25), 0 2px 4px rgba(28, 30, 33, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.75);
   transition: transform 0.08s ease, box-shadow 0.08s ease;
   text-decoration: none;
   white-space: nowrap;
@@ -661,7 +674,7 @@ html, body {
 
 .saar-btn:active:not(:disabled) {
   transform: translateY(2px);
-  box-shadow: 0 0 0 #BDB5A5, inset 0 1px 3px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 0 0 rgba(92, 64, 51, 0.25), inset 0 1px 3px rgba(0, 0, 0, 0.15);
 }
 
 .saar-btn:disabled {
@@ -670,10 +683,10 @@ html, body {
 }
 
 .saar-btn-terracotta {
-  background: linear-gradient(180deg, #CF6449 0%, var(--terracotta) 100%);
-  border-color: var(--terracotta-deep);
-  color: #FAF8F3;
-  box-shadow: 0 3px 0 #7E2C19, 0 4px 8px rgba(194, 89, 63, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  background: linear-gradient(180deg, var(--kesari-saffron) 0%, var(--agni-vermilion) 100%);
+  border-color: var(--bindu-deep);
+  color: var(--shweta-white);
+  box-shadow: 0 3px 0 #7E2C19, 0 4px 8px rgba(216, 82, 43, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 .saar-btn-terracotta:active:not(:disabled) {
@@ -684,7 +697,7 @@ html, body {
 .saar-btn-sm {
   height: 30px;
   padding: 0 9px;
-  font-size: 11.5px;
+  font-size: 13px;
   border-radius: 6px;
 }
 
@@ -696,13 +709,13 @@ html, body {
 }
 
 .saar-btn-ghost:hover {
-  background: rgba(30, 29, 27, 0.05);
+  background: rgba(92, 64, 51, 0.06);
   color: var(--ink);
 }
 
 .saar-btn-danger {
-  color: #A43524;
-  border-color: #DFB5AE;
+  color: var(--agni-vermilion);
+  border-color: rgba(216, 82, 43, 0.35);
   background: #FBF1EF;
 }
 
@@ -723,7 +736,7 @@ html, body {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   background: #DFD9CC;
-  border: 1px solid #C8C0B0;
+  border: 1px solid var(--deck-border);
   border-radius: 7px;
   padding: 2px;
   gap: 2px;
@@ -750,9 +763,9 @@ html, body {
 }
 
 .saar-rocker-btn.active {
-  background: var(--paper-bg);
-  color: var(--ink);
-  box-shadow: 0 1px 2px rgba(30, 29, 27, 0.14);
+  background: var(--shweta-white);
+  color: var(--masi-black);
+  box-shadow: 0 1px 2px rgba(28, 30, 33, 0.14);
 }
 
 .saar-meta-strip {
@@ -788,7 +801,7 @@ html, body {
   text-transform: uppercase;
   cursor: pointer;
   padding: 2px 3px;
-  border-bottom: 1px dashed #BDB5A5;
+  border-bottom: 1px dashed rgba(92, 64, 51, 0.35);
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
@@ -807,7 +820,7 @@ html, body {
   width: 3px;
   height: 3px;
   border-radius: 50%;
-  background: var(--ink);
+  background: var(--rudraksha-brown);
   display: block;
 }
 
@@ -854,20 +867,21 @@ html, body {
   padding: 8px 10px;
   border-radius: 7px;
   border: 1px solid transparent;
-  background: rgba(250, 248, 243, 0.55);
+  background: rgba(250, 248, 243, 0.6);
   cursor: pointer;
   transition: background 0.12s ease;
   min-width: 0;
 }
 
 .saar-tape-item.selected {
-  background: var(--paper-bg);
-  border-color: var(--terracotta);
-  box-shadow: 0 1px 3px rgba(194, 89, 63, 0.12);
+  background: var(--shweta-white);
+  border-color: var(--kesari-saffron);
+  box-shadow: 0 1px 3px rgba(232, 122, 54, 0.14);
 }
 
 .saar-tape-title {
-  font-size: 13px;
+  font-family: var(--font-serif);
+  font-size: 15px;
   font-weight: 600;
   color: var(--ink);
   overflow: hidden;
@@ -894,7 +908,7 @@ html, body {
   max-width: 100%;
   width: 100%;
   overflow: hidden;
-  box-shadow: 0 2px 8px rgba(30, 29, 27, 0.04);
+  box-shadow: 0 2px 8px rgba(28, 30, 33, 0.04);
 }
 
 .saar-shell[data-form-factor="console"] .saar-paper {
@@ -920,16 +934,17 @@ html, body {
 
 .saar-paper-title {
   font-family: var(--font-serif);
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
   margin: 0;
   line-height: 1.2;
+  color: var(--masi-black);
   overflow-wrap: anywhere;
 }
 
 .saar-folio {
-  background: #FBF8F1;
-  border: 1px solid rgba(34, 30, 26, 0.14);
+  background: var(--shweta-white);
+  border: 1px solid rgba(92, 64, 51, 0.18);
   border-radius: 10px;
   display: flex;
   flex-direction: column;
@@ -942,8 +957,8 @@ html, body {
 
 .saar-folio--console {
   box-shadow:
-    inset 16px 0 20px -14px rgba(34, 28, 20, 0.2),
-    0 4px 14px rgba(24, 20, 16, 0.05);
+    inset 16px 0 20px -14px rgba(92, 64, 51, 0.18),
+    0 4px 14px rgba(28, 30, 33, 0.05);
 }
 
 .saar-folio-bar {
@@ -953,7 +968,7 @@ html, body {
   flex-wrap: wrap;
   gap: 8px;
   padding: 9px 12px;
-  border-bottom: 1px solid rgba(34, 30, 26, 0.1);
+  border-bottom: 1px solid rgba(92, 64, 51, 0.12);
   min-width: 0;
 }
 
@@ -971,6 +986,7 @@ html, body {
   padding: 6px 9px;
   border-radius: 6px;
   border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--ink-muted);
   cursor: pointer;
@@ -980,8 +996,9 @@ html, body {
 }
 
 .saar-folio-tab.is-active {
-  background: var(--aperture-bg);
-  color: var(--paper-bg);
+  background: var(--masi-black);
+  color: var(--shweta-white);
+  border-bottom-color: var(--chandan-ochre);
 }
 
 .saar-folio-num {
@@ -992,13 +1009,13 @@ html, body {
   font-size: 9px;
   padding: 1px 5px;
   border-radius: 10px;
-  background: rgba(194, 89, 63, 0.18);
-  color: var(--terracotta);
+  background: rgba(232, 122, 54, 0.16);
+  color: var(--agni-vermilion);
 }
 
 .saar-folio-tab.is-active .saar-folio-badge {
   background: rgba(250, 248, 243, 0.2);
-  color: var(--paper-bg);
+  color: var(--shweta-white);
 }
 
 .saar-folio-runbar {
@@ -1009,7 +1026,7 @@ html, body {
   gap: 8px;
   padding: 8px 12px;
   border-bottom: 1px dashed var(--paper-border);
-  background: rgba(235, 230, 220, 0.35);
+  background: rgba(239, 236, 228, 0.55);
   min-width: 0;
 }
 
@@ -1027,7 +1044,7 @@ html, body {
   gap: 6px;
   padding: 7px 12px;
   border-bottom: 1px dashed var(--paper-border);
-  background: rgba(250, 248, 243, 0.75);
+  background: rgba(250, 248, 243, 0.8);
 }
 
 .saar-speaker-label {
@@ -1046,7 +1063,7 @@ html, body {
   gap: 5px;
   padding: 3px 8px;
   border-radius: 999px;
-  border: 1px solid #C8C0B0;
+  border: 1px solid var(--deck-border);
   background: var(--paper-bg);
   color: var(--ink);
   font-family: var(--font-mono);
@@ -1056,24 +1073,24 @@ html, body {
 }
 
 .saar-speaker-chip.is-named {
-  border-color: var(--terracotta);
-  color: var(--terracotta-deep);
-  background: #FDF5F2;
+  border-color: var(--kesari-saffron);
+  color: var(--rudraksha-brown);
+  background: #FDF6EE;
 }
 
 .saar-folio-page {
   flex: 1;
   padding: 16px 16px;
   font-family: var(--font-serif);
-  font-size: 17px;
+  font-size: 18px;
   line-height: 1.65;
-  color: var(--ink);
+  color: var(--masi-black);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
   position: relative;
   min-width: 0;
-  background: linear-gradient(90deg, rgba(34, 28, 20, 0.05) 0%, rgba(251, 248, 241, 0) 3.5%, rgba(251, 248, 241, 0) 97%, rgba(34, 28, 20, 0.03) 100%);
+  background: linear-gradient(90deg, rgba(92, 64, 51, 0.04) 0%, rgba(250, 248, 243, 0) 3.5%, rgba(250, 248, 243, 0) 97%, rgba(92, 64, 51, 0.025) 100%);
 }
 
 .saar-folio-page.is-scroll {
@@ -1100,7 +1117,7 @@ html, body {
   0% {
     opacity: 0.35;
     transform: perspective(1400px) rotateY(-28deg) translateX(10px);
-    box-shadow: -16px 0 28px rgba(30, 25, 18, 0.16);
+    box-shadow: -16px 0 28px rgba(28, 30, 33, 0.16);
   }
   100% {
     opacity: 1;
@@ -1113,7 +1130,7 @@ html, body {
   0% {
     opacity: 0.35;
     transform: perspective(1400px) rotateY(24deg) translateX(-10px);
-    box-shadow: 16px 0 28px rgba(30, 25, 18, 0.16);
+    box-shadow: 16px 0 28px rgba(28, 30, 33, 0.16);
   }
   100% {
     opacity: 1;
@@ -1123,8 +1140,8 @@ html, body {
 }
 
 .saar-folio-empty {
-  font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-family: var(--font-serif);
+  font-size: 15px;
   color: var(--ink-muted);
   margin: 8px 0;
 }
@@ -1136,7 +1153,7 @@ html, body {
   flex-wrap: wrap;
   gap: 8px;
   padding: 9px 12px;
-  border-top: 1px solid rgba(34, 30, 26, 0.1);
+  border-top: 1px solid rgba(92, 64, 51, 0.12);
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--ink-muted);
@@ -1180,9 +1197,9 @@ html, body {
 }
 
 .saar-tag.is-active {
-  border-color: var(--terracotta);
-  background: var(--paper-bg);
-  color: var(--terracotta);
+  border-color: var(--kesari-saffron);
+  background: var(--shweta-white);
+  color: var(--agni-vermilion);
 }
 
 .saar-run-actions {
@@ -1194,8 +1211,8 @@ html, body {
 }
 
 .saar-prose {
-  font-family: var(--font-sans);
-  font-size: 14.5px;
+  font-family: var(--font-serif);
+  font-size: 16px;
   line-height: 1.65;
   color: var(--ink);
   white-space: pre-wrap;
@@ -1218,7 +1235,7 @@ html, body {
   background: var(--paper-bg);
   border: 1px solid var(--deck-border);
   border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(30, 29, 27, 0.16);
+  box-shadow: 0 8px 24px rgba(28, 30, 33, 0.16);
   padding: 4px;
   z-index: 40;
   display: flex;
@@ -1233,8 +1250,8 @@ html, body {
   text-align: left;
   padding: 8px 10px;
   border-radius: 5px;
-  font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-family: var(--font-serif);
+  font-size: 14px;
   font-weight: 500;
   color: var(--ink);
   cursor: pointer;
@@ -1254,7 +1271,7 @@ html, body {
 }
 
 .saar-menu-item.danger {
-  color: #A43524;
+  color: var(--agni-vermilion);
 }
 
 /* Manthan Source Lists inside Deck */
@@ -1283,7 +1300,7 @@ html, body {
   gap: 8px;
   padding: 6px 0;
   border-bottom: 1px dashed var(--paper-border);
-  font-size: 12.5px;
+  font-size: 14px;
   cursor: pointer;
   min-width: 0;
 }
@@ -1296,7 +1313,7 @@ html, body {
 .saar-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(24, 22, 19, 0.55);
+  background: rgba(28, 30, 33, 0.55);
   z-index: 60;
   display: flex;
   align-items: flex-end;
@@ -1321,7 +1338,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  box-shadow: 0 18px 44px rgba(18, 16, 14, 0.35);
+  box-shadow: 0 18px 44px rgba(28, 30, 33, 0.35);
 }
 
 .saar-sync-head {
@@ -1363,8 +1380,8 @@ html, body {
   font-size: 9px;
 }
 .saar-rag-badge.is-green { background: rgba(46, 125, 79, 0.14); color: var(--rag-green); }
-.saar-rag-badge.is-amber { background: rgba(201, 130, 24, 0.16); color: var(--rag-amber); }
-.saar-rag-badge.is-red { background: rgba(184, 58, 40, 0.16); color: var(--rag-red); }
+.saar-rag-badge.is-amber { background: rgba(194, 155, 56, 0.18); color: var(--chandan-ochre); }
+.saar-rag-badge.is-red { background: rgba(216, 82, 43, 0.16); color: var(--agni-vermilion); }
 
 .saar-rag-bar {
   height: 6px;
@@ -1414,7 +1431,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--ink-muted);
 }
 
@@ -1430,7 +1447,7 @@ html, body {
 }
 
 .saar-sync-row.is-selected {
-  border-color: var(--terracotta);
+  border-color: var(--kesari-saffron);
 }
 
 .saar-sync-row.is-disabled {
@@ -1454,7 +1471,7 @@ html, body {
 }
 .saar-dup-pill.is-new { background: rgba(46, 125, 79, 0.14); color: var(--rag-green); }
 .saar-dup-pill.is-in_vault { background: var(--deck-bg); color: var(--ink-muted); }
-.saar-dup-pill.is-invalid { background: rgba(184, 58, 40, 0.16); color: var(--rag-red); }
+.saar-dup-pill.is-invalid { background: rgba(216, 82, 43, 0.16); color: var(--agni-vermilion); }
 
 .saar-sync-footer {
   display: flex;
@@ -1470,7 +1487,7 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink);
   cursor: pointer;
 }
@@ -1497,10 +1514,10 @@ html, body {
   padding: 0 12px;
   border-radius: 7px;
   border: 1px solid var(--deck-border);
-  background: #FFFFFF;
+  background: var(--shweta-white);
   color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-family: var(--font-serif);
+  font-size: 15px;
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -1548,11 +1565,11 @@ html, body {
 
 .saar-ios-banner {
   background: #FDF8EE;
-  border: 1px solid rgba(217, 155, 38, 0.45);
+  border: 1px solid rgba(194, 155, 56, 0.5);
   border-radius: 9px;
   padding: 10px 12px;
   margin-bottom: 14px;
-  font-size: 12.5px;
+  font-size: 14px;
   line-height: 1.5;
   color: var(--ink);
 }
