@@ -179,6 +179,8 @@ export const SaarApp: React.FC = () => {
   const [selectedPdfIds, setSelectedPdfIds] = useState<string[]>([]);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [deleteTargetAudio, setDeleteTargetAudio] = useState<AudioRecordItem | null>(null);
+  const [isFolioExpanded, setIsFolioExpanded] = useState<boolean>(false);
+  const [folioLayout, setFolioLayout] = useState<'auto' | 'book' | 'sheet'>('auto');
   const [statusNote, setStatusNote] = useState<string>(
     'READY — Flip lever to REC/IMP or open Kshan Sync.'
   );
@@ -1589,8 +1591,14 @@ export const SaarApp: React.FC = () => {
       )}
 
       {activeTab === 'vault' && (
-        <div className="saar-atelier">
-          <aside className="saar-deck">
+        <div
+          className="saar-atelier"
+          style={isFolioExpanded ? { gridTemplateColumns: 'minmax(0, 1fr)' } : undefined}
+        >
+          <aside
+            className="saar-deck"
+            style={isFolioExpanded ? { display: 'none' } : undefined}
+          >
             <div className="saar-aperture">
               <div className="saar-aperture-top">
                 <span>
@@ -2014,6 +2022,22 @@ export const SaarApp: React.FC = () => {
                   <div className="saar-run-actions">
                     <button
                       className="saar-btn saar-btn-sm"
+                      onClick={() => setIsFolioExpanded((v) => !v)}
+                      title={isFolioExpanded ? 'Restore Instrument Deck' : 'Expand Reader Full-Width'}
+                    >
+                      {isFolioExpanded ? '⤡ Deck' : '⤢ Expand'}
+                    </button>
+                    <button
+                      className="saar-btn saar-btn-sm"
+                      onClick={() =>
+                        setFolioLayout((prev) => (prev === 'book' ? 'sheet' : 'book'))
+                      }
+                      title="Toggle between 3D Book Fold and Single Sheet"
+                    >
+                      {folioLayout === 'book' ? 'Single Sheet' : 'Book Fold'}
+                    </button>
+                    <button
+                      className="saar-btn saar-btn-sm"
                       onClick={() => handleToggleListen(activeAudio)}
                     >
                       {showPlayer ? 'Hide Audio' : 'Listen'}
@@ -2044,7 +2068,7 @@ export const SaarApp: React.FC = () => {
                   mannanRuns={mannanFolioRuns}
                   activeSheet={activeSheet}
                   onChangeSheet={setActiveSheet}
-                  formFactor={formFactor}
+                  formFactor={folioLayout === 'book' ? 'desktop' : folioLayout === 'sheet' ? 'mobile' : formFactor}
                 />
               </>
             ) : (
@@ -2287,7 +2311,7 @@ export const SaarApp: React.FC = () => {
               mannanRuns={manthanFolioRuns}
               activeSheet="mannan"
               onChangeSheet={() => {}}
-              formFactor={formFactor}
+              formFactor={folioLayout === 'book' ? 'desktop' : folioLayout === 'sheet' ? 'mobile' : formFactor}
               singleSheetLabel="MANNAN SYNTHESES"
               emptyPlaceholder="Select any combination of Shruti transcripts, Smaran notes, and PDFs on the deck, then tap Churn Mannan."
             />
