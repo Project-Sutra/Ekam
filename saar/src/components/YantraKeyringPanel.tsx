@@ -43,6 +43,81 @@ interface DriveFolderItem {
   name: string;
 }
 
+interface DiscoveredModelItem {
+  id: string;
+  label: string;
+  capabilities: ModelSpec['capabilities'];
+}
+
+interface DiscoveredProviderResult {
+  labId: string;
+  labName: string;
+  baseUrl: string;
+  protocol: ApiProtocol;
+  models: DiscoveredModelItem[];
+}
+
+interface ModelsDevProviderEntry {
+  id?: string;
+  name?: string;
+  api?: string;
+  npm?: string;
+  models?: Record<
+    string,
+    {
+      id?: string;
+      name?: string;
+      modalities?: { input?: string[]; output?: string[] };
+      reasoning?: boolean;
+    }
+  >;
+}
+
+let cachedModelsDevDirectory: Record<string, ModelsDevProviderEntry> | null = null;
+
+function inferProtocolFromProvider(id: string, api?: string, npm?: string): ApiProtocol {
+  const key = id.toLowerCase();
+  const npmLower = (npm || '').toLowerCase();
+  const apiLower = (api || '').toLowerCase();
+  if (key === 'google' || key === 'gemini' || npmLower.includes('google') || apiLower.includes('generativelanguage.googleapis.com')) {
+    return 'google-gemini';
+  }
+  if (key === 'anthropic' || npmLower.includes('anthropic') || apiLower.includes('api.anthropic.com')) {
+    return 'anthropic';
+  }
+  if (key === 'sarvam' || apiLower.includes('api.sarvam.ai')) {
+    return 'sarvam';
+  }
+  return 'openai-compatible';
+}
+
+function inferCapabilitiesFromModel(
+  id: string,
+  modalities?: { input?: string[]; output?: string[] },
+  reasoning?: boolean
+): ModelSpec['capabilities'] {
+  const lower = id.toLowerCase();
+  const caps = new Set<string>();
+  const inputs = modalities?.input || [];
+  if (lower.includes('saaras') || lower.includes('whisper') || lower.includes('stt') || lower.includes('transcribe')) {
+    caps.add('audio');
+    caps.add('transcription');
+  } else {
+    caps.add('chat');
+    if (reasoning || lower.includes('reason') || lower.includes('r1') || lower.includes('o1') || lower.includes('o3')) {
+      caps.add('reasoning');
+    }
+  }
+  if (inputs.includes('audio') || lower.includes('gemini-')) {
+    caps.add('audio');
+    caps.add('transcription');
+  }
+  if (inputs.includes('image') || lower.includes('vision') || lower.includes('gemini-')) {
+    caps.add('vision');
+  }
+  return Array.from(caps) as ModelSpec['capabilities'];
+}
+
 type ConsoleTab = 'registry' | 'keys' | 'routing';
 type VaultActionPanel = 'none' | 'new' | 'open' | 'save';
 type ExtendedStage = SaarStage | 'translation';
@@ -99,17 +174,12 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
   // Curated Model Registry state (Tab 1)
   const [selectedKoshModelId, setSelectedKoshModelId] = useState('');
   const [showAddModel, setShowAddModel] = useState(false);
-  const [customLabId, setCustomLabId] = useState('');
-  const [customLabName, setCustomLabName] = useState('');
-  const [customModelId, setCustomModelId] = useState('');
-  const [customModelLabel, setCustomModelLabel] = useState('');
-  const [customBaseUrl, setCustomBaseUrl] = useState('');
-  const [customProtocol, setCustomProtocol] = useState<ApiProtocol>('openai-compatible');
-  const [customCaps, setCustomCaps] = useState<{
-    chat: boolean;
-    transcription: boolean;
-    vision: boolean;
-  }>({ chat: true, transcription: true, vision: false });
+  const [searchProviderQuery, setSearchProviderQuery] = useState('');
+  const [searchModelFilter, setSearchModelFilter] = useState('');
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [fetchInlineMsg, setFetchInlineMsg] = useState('');
+  const [discoveredProvider, setDiscoveredProvider] = useState<DiscoveredProviderResult | null>(null);
+  const [selectedDiscoveredModelId, setSelectedDiscoveredModelId] = useState('');
 
   useEffect(() => {
     saarVault
@@ -318,146 +388,214 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
     }
   };
 
-  const [verifyingModel, setVerifyingModel] = useState(false);
+  const handleFetchProviderModels = async () => {
+    const providerQuery = searchProviderQuery.trim();
+    const modelFilter = searchModelFilter.trim().toLowerCase();
+    setFetchInlineMsg('');
+    setDiscoveredProvider(null);
+    setSelectedDiscoveredModelId('');
 
-  const handleAddCustomModel = async () => {
-    if (!isOwner) return;
-    if (!customLabId.trim() || !customModelId.trim()) {
-      setVaultBarMsg('Enter both Provider ID and Model ID.');
+    if (!providerQuery) {
+      setFetchInlineMsg('Error: Enter a company / provider name (e.g., Sarvam, Google, OpenAI, Mistral, Groq).');
       return;
     }
-    setVerifyingModel(true);
-    setVaultBarMsg(`Verifying "${customModelId.trim()}" live with ${customLabId.trim()}...`);
+
+    setFetchingModels(true);
     try {
-      const labIdClean = customLabId.trim().toLowerCase();
-      const modelIdClean = customModelId.trim();
-      const baseUrlClean = customBaseUrl.trim() || undefined;
+      const qLower = providerQuery.toLowerCase();
+      let labId = '';
+      let labName = '';
+      let baseUrl = '';
+      let protocol: ApiProtocol = 'openai-compatible';
+      const modelMap = new Map<string, DiscoveredModelItem>();
 
-      const api = new YantraModelAPI(saarVault) as YantraModelAPI & {
-        verifyModelExists?: (params: {
-          labId: string;
-          modelId: string;
-          protocol: ApiProtocol;
-          baseUrl?: string;
-        }) => Promise<{ ok: boolean; message: string }>;
-      };
-
-      let check: { ok: boolean; message: string };
-      if (typeof api.verifyModelExists === 'function') {
-        check = await api.verifyModelExists({
-          labId: labIdClean,
-          modelId: modelIdClean,
-          protocol: customProtocol,
-          baseUrl: baseUrlClean,
+      // 1. Check built-in regional/specialized providers (Sarvam, SubQ)
+      if (qLower.includes('sarvam')) {
+        labId = 'sarvam';
+        labName = 'Sarvam AI';
+        baseUrl = 'https://api.sarvam.ai';
+        protocol = 'sarvam';
+        const sarvamKnown: DiscoveredModelItem[] = [
+          { id: 'mayura:v1', label: 'Mayura v1 (Translate)', capabilities: ['chat'] as ModelSpec['capabilities'] },
+          { id: 'sarvam-translate:v1', label: 'Sarvam Translate v1', capabilities: ['chat'] as ModelSpec['capabilities'] },
+          { id: 'saaras:v4', label: 'Saaras v4 (STT)', capabilities: ['audio', 'transcription'] as ModelSpec['capabilities'] },
+          { id: 'saaras:v3', label: 'Saaras v3 (STT)', capabilities: ['audio', 'transcription'] as ModelSpec['capabilities'] },
+          { id: 'sarvam-105b', label: 'Sarvam-105B', capabilities: ['chat', 'reasoning'] as ModelSpec['capabilities'] },
+        ];
+        sarvamKnown.forEach((m) => modelMap.set(m.id, m));
+      } else if (qLower.includes('subq')) {
+        labId = 'subq';
+        labName = 'SubQ';
+        baseUrl = 'https://api.subq.ai/v1';
+        protocol = 'openai-compatible';
+        modelMap.set('subq-savant-1.4', {
+          id: 'subq-savant-1.4',
+          label: 'SubQ Savant 1.4',
+          capabilities: ['chat', 'reasoning', 'vision'] as ModelSpec['capabilities'],
         });
-      } else {
-        // Inline fallback verification if the cached yantra-sdk build has not picked up verifyModelExists yet
-        const apiKey = (saarVault.getProviderKey?.(labIdClean) || '').trim();
-        if (customProtocol === 'local') {
-          check = { ok: true, message: 'Local model verified.' };
-        } else if (!apiKey) {
-          check = {
-            ok: false,
-            message: `No API key saved for "${labIdClean}". Add your ${labIdClean} API key in Tab 2 (API Keys) first.`,
-          };
-        } else {
-          const spec = saarVault.getProviderEndpointConfig?.(labIdClean);
-          const resolvedBase = (baseUrlClean || spec?.baseUrl || '').replace(/\/+$/, '');
-          if (!resolvedBase) {
-            check = { ok: false, message: `No API Base URL configured for "${labIdClean}".` };
-          } else if (customProtocol === 'google-gemini') {
-            const res = await fetch(`${resolvedBase}/models/${encodeURIComponent(modelIdClean)}`, {
-              headers: { 'x-goog-api-key': apiKey },
-            });
-            check = res.ok
-              ? { ok: true, message: `Verified "${modelIdClean}" on Google Gemini.` }
-              : { ok: false, message: `Gemini model "${modelIdClean}" not found (HTTP ${res.status}).` };
-          } else if (customProtocol === 'sarvam') {
-            const origin = new URL(resolvedBase).origin;
-            const lower = modelIdClean.toLowerCase();
-            if (lower.includes('translate') || lower.includes('mayura')) {
-              const res = await fetch(`${origin}/translate`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'api-subscription-key': apiKey },
-                body: JSON.stringify({
-                  input: 'Hello',
-                  source_language_code: 'en-IN',
-                  target_language_code: 'hi-IN',
-                  model: modelIdClean,
-                }),
-              });
-              check = res.ok
-                ? { ok: true, message: `Verified Sarvam translation model "${modelIdClean}".` }
-                : { ok: false, message: `Sarvam rejected "${modelIdClean}" (HTTP ${res.status}).` };
-            } else {
-              const res = await fetch(`${origin}/v1/models`, {
-                headers: { 'api-subscription-key': apiKey },
-              });
-              if (!res.ok) {
-                check = { ok: false, message: `Sarvam verification failed (HTTP ${res.status}).` };
-              } else {
-                const json = (await res.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
-                const found = !Array.isArray(json.data) || json.data.length === 0 || json.data.some((m) => m.id === modelIdClean);
-                check = found
-                  ? { ok: true, message: `Verified "${modelIdClean}" on Sarvam.` }
-                  : { ok: false, message: `Model "${modelIdClean}" was not found in Sarvam's live model list.` };
+      }
+
+      // 2. Query open-source live directory (models.dev) covering hundreds of AI providers
+      if (!cachedModelsDevDirectory) {
+        try {
+          const dirRes = await fetch('https://models.dev/api.json?type=all');
+          if (dirRes.ok) {
+            cachedModelsDevDirectory = (await dirRes.json()) as Record<string, ModelsDevProviderEntry>;
+          }
+        } catch {
+          // continue with live endpoint probe if offline/blocked
+        }
+      }
+
+      if (cachedModelsDevDirectory) {
+        const entries = Object.entries(cachedModelsDevDirectory);
+        const match =
+          entries.find(([k, v]) => k.toLowerCase() === qLower || (v.name || '').toLowerCase() === qLower) ||
+          entries.find(([k, v]) => k.toLowerCase().includes(qLower) || (v.name || '').toLowerCase().includes(qLower));
+
+        if (match) {
+          const [matchedKey, entry] = match;
+          if (!labId) {
+            labId = (entry.id || matchedKey).toLowerCase();
+            labName = entry.name || matchedKey;
+            protocol = inferProtocolFromProvider(labId, entry.api, entry.npm);
+            baseUrl =
+              entry.api ||
+              (protocol === 'google-gemini'
+                ? 'https://generativelanguage.googleapis.com/v1beta'
+                : protocol === 'anthropic'
+                ? 'https://api.anthropic.com/v1'
+                : '');
+          }
+          if (entry.models) {
+            for (const [mKey, mObj] of Object.entries(entry.models)) {
+              const id = mObj.id || mKey;
+              if (!modelMap.has(id)) {
+                modelMap.set(id, {
+                  id,
+                  label: mObj.name || id,
+                  capabilities: inferCapabilitiesFromModel(id, mObj.modalities, mObj.reasoning),
+                });
               }
-            }
-          } else {
-            const headers: Record<string, string> =
-              customProtocol === 'anthropic'
-                ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
-                : { Authorization: `Bearer ${apiKey}` };
-            const res = await fetch(`${resolvedBase}/models`, { headers });
-            if (!res.ok) {
-              check = { ok: false, message: `Provider rejected request (HTTP ${res.status}).` };
-            } else {
-              const json = (await res.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
-              const found = !Array.isArray(json.data) || json.data.length === 0 || json.data.some((m) => m.id === modelIdClean);
-              check = found
-                ? { ok: true, message: `Verified "${modelIdClean}" on ${labIdClean}.` }
-                : { ok: false, message: `Model "${modelIdClean}" was not found in ${labIdClean}'s live model list.` };
             }
           }
         }
       }
 
-      if (!check.ok) {
-        setVaultBarMsg(`Error: ${check.message}`);
+      if (!labId) {
+        setFetchInlineMsg(`Error: No such model provider found for "${providerQuery}".`);
         return;
       }
 
+      // 3. If the user already has a saved API key for this provider, also fetch live /models directly
+      const savedKey = (saarVault.getProviderKey?.(labId) || '').trim();
+      if (savedKey && baseUrl) {
+        try {
+          const cleanBase = baseUrl.replace(/\/+$/, '');
+          if (protocol === 'google-gemini') {
+            const r = await fetch(`${cleanBase}/models`, { headers: { 'x-goog-api-key': savedKey } });
+            if (r.ok) {
+              const d = (await r.json()) as { models?: Array<{ name?: string; displayName?: string }> };
+              for (const m of d.models || []) {
+                const id = (m.name || '').replace(/^models\//, '');
+                if (id && !modelMap.has(id)) {
+                  modelMap.set(id, {
+                    id,
+                    label: m.displayName || id,
+                    capabilities: inferCapabilitiesFromModel(id),
+                  });
+                }
+              }
+            }
+          } else if (protocol === 'sarvam') {
+            const origin = new URL(cleanBase).origin;
+            const r = await fetch(`${origin}/v2/models`, { headers: { 'api-subscription-key': savedKey } });
+            if (r.ok) {
+              const d = (await r.json()) as { data?: Array<{ id?: string }> };
+              for (const m of d.data || []) {
+                if (m.id && !modelMap.has(m.id)) {
+                  modelMap.set(m.id, {
+                    id: m.id,
+                    label: m.id,
+                    capabilities: inferCapabilitiesFromModel(m.id),
+                  });
+                }
+              }
+            }
+          } else {
+            const headers: Record<string, string> =
+              protocol === 'anthropic'
+                ? { 'x-api-key': savedKey, 'anthropic-version': '2023-06-01' }
+                : { Authorization: `Bearer ${savedKey}` };
+            const r = await fetch(`${cleanBase}/models`, { headers });
+            if (r.ok) {
+              const d = (await r.json()) as { data?: Array<{ id?: string; display_name?: string }> };
+              for (const m of d.data || []) {
+                if (m.id && !modelMap.has(m.id)) {
+                  modelMap.set(m.id, {
+                    id: m.id,
+                    label: m.display_name || m.id,
+                    capabilities: inferCapabilitiesFromModel(m.id),
+                  });
+                }
+              }
+            }
+          }
+        } catch {
+          // Directory results still apply
+        }
+      }
+
+      let models = Array.from(modelMap.values());
+      if (modelFilter) {
+        models = models.filter(
+          (m) => m.id.toLowerCase().includes(modelFilter) || m.label.toLowerCase().includes(modelFilter)
+        );
+      }
+      models.sort((a, b) => a.label.localeCompare(b.label));
+
+      if (models.length === 0) {
+        setFetchInlineMsg(
+          `Found provider "${labName}", but no models matched "${searchModelFilter.trim()}". Clear the model filter and fetch again.`
+        );
+        return;
+      }
+
+      setDiscoveredProvider({ labId, labName, baseUrl, protocol, models });
+      setSelectedDiscoveredModelId(models[0].id);
+      setFetchInlineMsg(`Found ${models.length} model(s) for ${labName}. Select one below and add.`);
+    } catch (err) {
+      setFetchInlineMsg(`Error: ${(err as Error).message || 'Could not fetch provider models.'}`);
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const handleAddDiscoveredModel = async () => {
+    if (!isOwner || !discoveredProvider || !selectedDiscoveredModelId) return;
+    const chosen = discoveredProvider.models.find((m) => m.id === selectedDiscoveredModelId);
+    if (!chosen) return;
+    try {
       saarVault.addCustomModel({
-        labId: customLabId.trim().toLowerCase(),
-        labName: customLabName.trim() || customLabId.trim(),
-        baseUrl: customBaseUrl.trim(),
-        protocol: customProtocol,
+        labId: discoveredProvider.labId,
+        labName: discoveredProvider.labName,
+        baseUrl: discoveredProvider.baseUrl,
+        protocol: discoveredProvider.protocol,
         model: {
-          id: customModelId.trim(),
-          label: customModelLabel.trim() || customModelId.trim(),
+          id: chosen.id,
+          label: chosen.label,
           tier: 'standard' as ModelSpec['tier'],
           enabled: true,
-          capabilities: [
-            ...(customCaps.chat ? ['chat', 'reasoning'] : []),
-            ...(customCaps.transcription ? ['audio', 'transcription'] : []),
-            ...(customCaps.vision ? ['vision'] : []),
-          ] as ModelSpec['capabilities'],
+          capabilities: chosen.capabilities,
         },
       });
       await saarVault.saveOwnerVault();
-      setCustomLabId('');
-      setCustomLabName('');
-      setCustomModelId('');
-      setCustomModelLabel('');
-      setCustomBaseUrl('');
-      setShowAddModel(false);
       setVersionTick((v) => v + 1);
       onVaultChange?.();
-      setVaultBarMsg(`Verified & added "${customModelId.trim()}" to this Key Vault.`);
+      setFetchInlineMsg(`Added "${chosen.label}" (${chosen.id}) to this Key Vault.`);
+      setVaultBarMsg(`Added "${chosen.label}" (${chosen.id}) to this Key Vault.`);
     } catch (err) {
-      setVaultBarMsg(`Error: ${(err as Error).message || 'Could not add custom model.'}`);
-    } finally {
-      setVerifyingModel(false);
+      setFetchInlineMsg(`Error: ${(err as Error).message || 'Could not add model.'}`);
     }
   };
 
@@ -977,7 +1115,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
             </div>
           )}
 
-          {/* Add Custom Model Form (Owner Only) */}
+          {/* Search & Fetch Provider / Model (Owner Only) */}
           {isOwner && showAddModel && (
             <div
               style={{
@@ -986,105 +1124,77 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                 border: '1px solid #C8BFB2',
                 background: '#F4EFE4',
                 display: 'grid',
-                gap: '8px',
+                gap: '10px',
               }}
             >
-              <strong style={{ fontSize: '13px' }}>Add Custom Provider / Model (Saved in Key Vault)</strong>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <strong style={{ fontSize: '13px' }}>
+                Search &amp; Fetch Live Models (Any Provider)
+              </strong>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '8px', alignItems: 'center' }}>
                 <input
                   type="text"
-                  value={customLabId}
-                  onChange={(e) => setCustomLabId(e.target.value)}
-                  placeholder="Provider ID (e.g. google, openai)"
-                  style={inputStyle}
-                />
-                <input
-                  type="text"
-                  value={customLabName}
-                  onChange={(e) => setCustomLabName(e.target.value)}
-                  placeholder="Provider Display Name"
-                  style={inputStyle}
-                />
-                <input
-                  type="text"
-                  value={customModelId}
-                  onChange={(e) => setCustomModelId(e.target.value)}
-                  placeholder="Model ID (e.g. gemini-4-hydrogen)"
-                  style={inputStyle}
-                />
-                <input
-                  type="text"
-                  value={customModelLabel}
-                  onChange={(e) => setCustomModelLabel(e.target.value)}
-                  placeholder="Model Label"
-                  style={inputStyle}
-                />
-                <input
-                  type="text"
-                  value={customBaseUrl}
-                  onChange={(e) => setCustomBaseUrl(e.target.value)}
-                  placeholder="Base URL (optional for known providers)"
-                  style={inputStyle}
-                />
-                <div
-                  style={{
-                    gridColumn: '1 / -1',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '12px',
-                    fontSize: '12.5px',
-                    padding: '4px 2px',
+                  value={searchProviderQuery}
+                  onChange={(e) => setSearchProviderQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleFetchProviderModels();
                   }}
-                >
-                  <strong style={{ marginRight: 4 }}>Capabilities:</strong>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={customCaps.chat}
-                      onChange={(e) => setCustomCaps((p) => ({ ...p, chat: e.target.checked }))}
-                    />
-                    Chat / Smaran / Mannan / Translate
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={customCaps.transcription}
-                      onChange={(e) =>
-                        setCustomCaps((p) => ({ ...p, transcription: e.target.checked }))
-                      }
-                    />
-                    Audio / Shruti Transcription
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={customCaps.vision}
-                      onChange={(e) => setCustomCaps((p) => ({ ...p, vision: e.target.checked }))}
-                    />
-                    Vision
-                  </label>
-                </div>
-                <select
-                  value={customProtocol}
-                  onChange={(e) => setCustomProtocol(e.target.value as ApiProtocol)}
+                  placeholder="Company / Provider (e.g. Sarvam, Google, Mistral)"
                   style={inputStyle}
-                >
-                  <option value="google-gemini">Google Gemini</option>
-                  <option value="sarvam">Sarvam</option>
-                  <option value="openai-compatible">OpenAI-Compatible</option>
-                  <option value="anthropic">Anthropic</option>
-                </select>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                />
+                <input
+                  type="text"
+                  value={searchModelFilter}
+                  onChange={(e) => setSearchModelFilter(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleFetchProviderModels();
+                  }}
+                  placeholder="Optional model filter (e.g. mayura, hydrogen)"
+                  style={inputStyle}
+                />
                 <button
                   type="button"
                   className="saar-btn saar-btn-terracotta saar-btn-sm"
-                  disabled={verifyingModel}
-                  onClick={() => void handleAddCustomModel()}
+                  disabled={fetchingModels}
+                  onClick={() => void handleFetchProviderModels()}
                 >
-                  {verifyingModel ? 'Verifying Model...' : 'Verify & Add to Key Vault'}
+                  {fetchingModels ? 'Fetching...' : 'Fetch'}
                 </button>
               </div>
+
+              {discoveredProvider && (
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <select
+                    value={selectedDiscoveredModelId}
+                    onChange={(e) => setSelectedDiscoveredModelId(e.target.value)}
+                    style={{ ...inputStyle, flex: 1 }}
+                  >
+                    {discoveredProvider.models.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {discoveredProvider.labName} — {m.label} ({m.id})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="saar-btn saar-btn-terracotta saar-btn-sm"
+                    disabled={!selectedDiscoveredModelId}
+                    onClick={() => void handleAddDiscoveredModel()}
+                  >
+                    + Add to Vault
+                  </button>
+                </div>
+              )}
+
+              {fetchInlineMsg && (
+                <div
+                  style={{
+                    fontSize: '12px',
+                    color: fetchInlineMsg.startsWith('Error') ? '#8E2D1E' : '#2E6B3E',
+                  }}
+                >
+                  {fetchInlineMsg}
+                </div>
+              )}
             </div>
           )}
         </section>
