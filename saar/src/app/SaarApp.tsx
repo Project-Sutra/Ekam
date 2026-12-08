@@ -178,6 +178,7 @@ export const SaarApp: React.FC = () => {
   const [selectedSmaranIds, setSelectedSmaranIds] = useState<string[]>([]);
   const [selectedPdfIds, setSelectedPdfIds] = useState<string[]>([]);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [deleteTargetAudio, setDeleteTargetAudio] = useState<AudioRecordItem | null>(null);
   const [statusNote, setStatusNote] = useState<string>(
     'READY — Flip lever to REC/IMP or open Kshan Sync.'
   );
@@ -215,6 +216,9 @@ export const SaarApp: React.FC = () => {
       .fetchGlobalCatalog(true)
       .then(() => setRegistryTick((t) => t + 1))
       .catch(() => {});
+    if (yantraRegistry.isVaultUnlocked()) {
+      void syncWorkspaceArchive();
+    }
     registerSaarPwaServiceWorker();
     probeKshanDevice(false).then((m) => setKshanManifest(m));
   }, []);
@@ -450,28 +454,26 @@ export const SaarApp: React.FC = () => {
     setStatusNote('VAULT CLEARED.');
   }
 
-  async function handleDeleteAudio(audio: AudioRecordItem) {
-    const choice = window.prompt(
-      `Cleanup "${audio.title}":\nType 1 to PURGE RAW AUDIO ONLY (keeps all Shruti/Smaran/Mannan text)\nType 2 to DELETE TAPE & ALL OUTPUTS permanently`,
-      '1'
-    );
-    if (!choice) return;
-    const trimmed = choice.trim();
-    if (trimmed === '1') {
-      if (audio.storagePath) {
-        await deleteAudioFileFromDisk(audio.storagePath);
-      }
-      const next: SaarVaultState = {
-        ...vault,
-        audios: vault.audios.map((a) =>
-          a.id === audio.id ? { ...a, sizeBytes: 0, storagePath: '' } : a
-        )
-      };
-      await persist(next, `PURGED RAW AUDIO FOR "${audio.title}" (transcripts preserved).`);
-      return;
-    }
-    if (trimmed !== '2') return;
+  function handleDeleteAudio(audio: AudioRecordItem) {
+    setDeleteTargetAudio(audio);
+  }
 
+  async function confirmPurgeRawAudioOnly(audio: AudioRecordItem) {
+    setDeleteTargetAudio(null);
+    if (audio.storagePath) {
+      await deleteAudioFileFromDisk(audio.storagePath);
+    }
+    const next: SaarVaultState = {
+      ...vault,
+      audios: vault.audios.map((a) =>
+        a.id === audio.id ? { ...a, sizeBytes: 0, storagePath: '' } : a
+      )
+    };
+    await persist(next, `PURGED RAW AUDIO FOR "${audio.title}" (transcripts preserved).`);
+  }
+
+  async function confirmDeleteTapeAndOutputs(audio: AudioRecordItem) {
+    setDeleteTargetAudio(null);
     if (audio.storagePath) {
       await deleteAudioFileFromDisk(audio.storagePath);
     }
@@ -1933,6 +1935,14 @@ export const SaarApp: React.FC = () => {
             <div className="saar-tapes">
               <div className="saar-deck-heading">
                 <span>Tape Archive ({vault.audios.length})</span>
+                <button
+                  type="button"
+                  className="saar-btn saar-btn-sm saar-btn-ghost"
+                  onClick={() => void syncWorkspaceArchive()}
+                  title="Sync tapes and artifacts from your Workspace Archive"
+                >
+                  ↻ Sync
+                </button>
                 <div className="saar-grille" aria-hidden="true">
                   <i />
                   <i />
@@ -2347,6 +2357,77 @@ export const SaarApp: React.FC = () => {
             </div>
           </div>
         </section>
+      )}
+
+      {deleteTargetAudio && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Tape Cleanup Options"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(26, 22, 18, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 1000
+          }}
+          onClick={() => setDeleteTargetAudio(null)}
+        >
+          <div
+            style={{
+              maxWidth: 420,
+              width: '100%',
+              background: '#FAF7F0',
+              border: '1px solid #C8BFB2',
+              borderRadius: 12,
+              padding: 20,
+              display: 'grid',
+              gap: 12,
+              boxShadow: '0 12px 32px rgba(0, 0, 0, 0.22)'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3
+              style={{
+                margin: 0,
+                fontFamily: 'Garamond, "EB Garamond", Georgia, serif',
+                fontSize: 21,
+                color: '#2B2622'
+              }}
+            >
+              Clean Up Tape
+            </h3>
+            <p style={{ margin: 0, fontSize: 13.5, color: '#5C544C', lineHeight: 1.45 }}>
+              Choose how you want to clean up <strong>{deleteTargetAudio.title}</strong>:
+            </p>
+            <div style={{ display: 'grid', gap: 8, marginTop: 4 }}>
+              <button
+                type="button"
+                className="saar-btn"
+                onClick={() => void confirmPurgeRawAudioOnly(deleteTargetAudio)}
+              >
+                Purge Raw Audio Only (Keep All Text)
+              </button>
+              <button
+                type="button"
+                className="saar-btn saar-btn-danger"
+                onClick={() => void confirmDeleteTapeAndOutputs(deleteTargetAudio)}
+              >
+                Delete Tape &amp; All Outputs Permanently
+              </button>
+              <button
+                type="button"
+                className="saar-btn saar-btn-ghost"
+                onClick={() => setDeleteTargetAudio(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <KshanSyncSheet
