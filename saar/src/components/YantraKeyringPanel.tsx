@@ -4,12 +4,16 @@ import {
   ModelSpec,
   StorageProvider,
   VaultPanel,
-  YantraModelAPI,
 } from '@project-yantra/yantra-sdk';
 import {
   yantraAuth as saarAuth,
   yantraRegistry as saarVault,
 } from '../services/yantra';
+import {
+  normalizeProviderId,
+  PreflightResult,
+  testProviderKeyLive,
+} from '../services/apiPreflight';
 
 type SaarStage = 'shruti' | 'smaran' | 'mannan' | 'manthan';
 type StageModelAssignment = Partial<Record<SaarStage, { labId: string; modelId: string }>>;
@@ -149,7 +153,11 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
   const [isSavingRouting, setIsSavingRouting] = useState(false);
   const [versionTick, setVersionTick] = useState(0);
 
-  // Persistent Key Vault Bar state (New / Open / Save + Nested Drive Folder Picker)
+  // Live API Preflight Test State (Tab 3)
+  const [stageTests, setStageTests] = useState<Partial<Record<ExtendedStage, PreflightResult>>>({});
+  const [testingStage, setTestingStage] = useState<ExtendedStage | null>(null);
+
+  // Persistent Key Vault Bar state
   const initialVaultCfg = saarVault.getKeyVaultStorageConfig?.() || {
     provider: (saarAuth.getDefaultStorageProvider() || 'local') as StorageProvider,
     folderName: 'YantraVault',
@@ -198,7 +206,6 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
   const isUnlocked = saarVault.isVaultUnlocked();
   const isOwner = saarVault.getRole() === 'owner';
 
-  // Active curated models in this Key Vault vs. available in Yantra Kosh
   const activeModels = saarVault.listAllModels();
   const activeModelIds = new Set(activeModels.map((m) => m.id));
   const catalog = saarVault.getCachedCatalog();
@@ -409,10 +416,9 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
       let protocol: ApiProtocol = 'openai-compatible';
       const modelMap = new Map<string, DiscoveredModelItem>();
 
-      // 1. Check built-in regional/specialized providers (Sarvam, SubQ)
       if (qLower.includes('sarvam')) {
         labId = 'sarvam';
-        labName = 'Sarvam AI';
+        labName = 'Sarvam';
         baseUrl = 'https://api.sarvam.ai';
         protocol = 'sarvam';
         const sarvamKnown: DiscoveredModelItem[] = [
@@ -435,7 +441,6 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         });
       }
 
-      // 2. Query open-source live directory (models.dev) covering hundreds of AI providers
       if (!cachedModelsDevDirectory) {
         try {
           const dirRes = await fetch('https://models.dev/api.json?type=all');
@@ -443,7 +448,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
             cachedModelsDevDirectory = (await dirRes.json()) as Record<string, ModelsDevProviderEntry>;
           }
         } catch {
-          // continue with live endpoint probe if offline/blocked
+          // continue
         }
       }
 
@@ -456,7 +461,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         if (match) {
           const [matchedKey, entry] = match;
           if (!labId) {
-            labId = (entry.id || matchedKey).toLowerCase();
+            labId = normalizeProviderId(entry.id || matchedKey, entry.name);
             labName = entry.name || matchedKey;
             protocol = inferProtocolFromProvider(labId, entry.api, entry.npm);
             baseUrl =
@@ -487,7 +492,16 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         return;
       }
 
-      // 3. If the user already has a saved API key for this provider, also fetch live /models directly
+      // Lock onto canonical provider ID so existing provider keys are reused automatically
+      labId = normalizeProviderId(labId, labName);
+      const existingLab = catalog?.labs?.find(
+        (l) => normalizeProviderId(l.id, l.name) === labId
+      );
+      if (existingLab) {
+        labId = existingLab.id;
+        labName = existingLab.name;
+      }
+
       const savedKey = (saarVault.getProviderKey?.(labId) || '').trim();
       if (savedKey && baseUrl) {
         try {
@@ -563,7 +577,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
 
       setDiscoveredProvider({ labId, labName, baseUrl, protocol, models });
       setSelectedDiscoveredModelId(models[0].id);
-      setFetchInlineMsg(`Found ${models.length} model(s) for ${labName}. Select one below and add.`);
+      setFetchInlineMsg(`Locked provider "${labName}" (${labId}) · ${models.length} model(s) ready.`);
     } catch (err) {
       setFetchInlineMsg(`Error: ${(err as Error).message || 'Could not fetch provider models.'}`);
     } finally {
@@ -576,8 +590,9 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
     const chosen = discoveredProvider.models.find((m) => m.id === selectedDiscoveredModelId);
     if (!chosen) return;
     try {
+      const canonicalLabId = normalizeProviderId(discoveredProvider.labId, discoveredProvider.labName);
       saarVault.addCustomModel({
-        labId: discoveredProvider.labId,
+        labId: canonicalLabId,
         labName: discoveredProvider.labName,
         baseUrl: discoveredProvider.baseUrl,
         protocol: discoveredProvider.protocol,
@@ -592,7 +607,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
       await saarVault.saveOwnerVault();
       setVersionTick((v) => v + 1);
       onVaultChange?.();
-      setFetchInlineMsg(`Added "${chosen.label}" (${chosen.id}) to this Key Vault.`);
+      setFetchInlineMsg(`Added "${chosen.label}" (${chosen.id}) under provider "${canonicalLabId}".`);
       setVaultBarMsg(`Added "${chosen.label}" (${chosen.id}) to this Key Vault.`);
     } catch (err) {
       setFetchInlineMsg(`Error: ${(err as Error).message || 'Could not add model.'}`);
@@ -609,7 +624,48 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
       next[stage] = { labId, modelId };
     }
     setAssignments(next);
+    setStageTests((prev) => {
+      const copy = { ...prev };
+      delete copy[stage];
+      return copy;
+    });
     setRoutingFeedback('Unsaved changes — click "Save Stage Routing" to persist to your Key Vault.');
+  };
+
+  const handleTestStageApi = async (stage: ExtendedStage) => {
+    const binding = assignments[stage];
+    if (!binding) {
+      setStageTests((prev) => ({
+        ...prev,
+        [stage]: { ok: false, status: 'missing_key', message: 'Select a model for this stage first.' },
+      }));
+      return;
+    }
+
+    const model = saarVault.getModel(binding.modelId);
+    if (model?.protocol === 'local') {
+      setStageTests((prev) => ({
+        ...prev,
+        [stage]: { ok: true, status: 'valid', message: 'Local on-device model — no API key needed.' },
+      }));
+      return;
+    }
+
+    setTestingStage(stage);
+    try {
+      const canonicalLab = normalizeProviderId(binding.labId);
+      const apiKey =
+        saarVault.getProviderKey?.(binding.labId) ||
+        saarVault.getProviderKey?.(canonicalLab) ||
+        '';
+      const endpointCfg =
+        saarVault.getProviderEndpointConfig?.(binding.labId) ||
+        saarVault.getProviderEndpointConfig?.(canonicalLab);
+      const result = await testProviderKeyLive(canonicalLab, apiKey, endpointCfg?.baseUrl);
+      setStageTests((prev) => ({ ...prev, [stage]: result }));
+    } finally {
+      setTestingStage(null);
+    }
   };
 
   const handleSaveRouting = async () => {
@@ -645,25 +701,26 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
   const inputStyle: React.CSSProperties = {
     padding: '7px 9px',
     borderRadius: '6px',
-    border: '1px solid #C8BFB2',
-    background: '#FBF8F1',
-    color: '#2B2622',
-    fontSize: '12.5px',
+    border: '1px solid var(--deck-border)',
+    background: 'var(--paper-bg)',
+    color: 'var(--ink)',
+    fontFamily: 'var(--font-serif)',
+    fontSize: '14px',
     width: '100%',
     boxSizing: 'border-box',
   };
 
   return (
     <div style={{ display: 'grid', gap: '1rem' }}>
-      {/* Persistent Workspace & Key Vault Bar (Always Visible Across All 3 Tabs) */}
+      {/* Persistent Workspace & Key Vault Bar */}
       <div
         style={{
           display: 'grid',
           gap: '10px',
           padding: '12px 14px',
           borderRadius: '10px',
-          border: '1px solid #D6CFC4',
-          background: '#FAF7F0',
+          border: '1px solid var(--deck-border)',
+          background: 'var(--paper-bg)',
         }}
       >
         <div
@@ -678,10 +735,10 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
           <div>
             <div
               style={{
-                fontFamily: 'ui-monospace, monospace',
-                fontSize: '10.5px',
+                fontFamily: 'var(--font-mono)',
+                fontSize: '10px',
                 letterSpacing: '0.08em',
-                color: '#756C62',
+                color: 'var(--ink-muted)',
               }}
             >
               WORKSPACE: {activeWs ? activeWs.name : 'LOCAL'} ({wsLoc ? `${wsLoc.provider} / ${wsLoc.folderName}` : 'Device'})
@@ -692,13 +749,13 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                   width: 8,
                   height: 8,
                   borderRadius: '50%',
-                  background: isUnlocked ? '#2E6B3E' : '#B85D3B',
+                  background: isUnlocked ? 'var(--rag-green)' : 'var(--agni-vermilion)',
                 }}
               />
-              <strong style={{ fontSize: '13.5px', color: '#2B2622' }}>
+              <strong style={{ fontSize: '15px', color: 'var(--ink)' }}>
                 Key Vault: {isOwner ? `${vaultProvider} / ${vaultFolderName}` : 'Shared Invite (Read-Only)'}
               </strong>
-              <span style={{ fontSize: '12px', color: '#756C62' }}>
+              <span style={{ fontSize: '13px', color: 'var(--ink-muted)' }}>
                 ({isUnlocked ? 'Unlocked' : 'Locked'})
               </span>
             </div>
@@ -738,8 +795,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
             )}
             <button
               type="button"
-              className="saar-btn saar-btn-sm"
-              style={{ borderColor: '#A33E2B', color: '#A33E2B' }}
+              className="saar-btn saar-btn-sm saar-btn-danger"
               onClick={handleSignOut}
             >
               Log Out
@@ -753,14 +809,14 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
             style={{
               padding: '12px',
               borderRadius: '8px',
-              border: '1px solid #B85D3B',
-              background: '#F4EFE4',
+              border: '1px solid var(--kesari-saffron)',
+              background: 'var(--chassis-bg)',
               display: 'grid',
               gap: '8px',
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: '13px' }}>
+              <strong style={{ fontSize: '14.5px' }}>
                 {vaultAction === 'new'
                   ? 'Create New Key Vault'
                   : vaultAction === 'open'
@@ -825,13 +881,13 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                 style={{
                   padding: '10px',
                   borderRadius: '6px',
-                  border: '1px solid #C8BFB2',
-                  background: '#FBF8F1',
+                  border: '1px solid var(--deck-border)',
+                  background: 'var(--paper-bg)',
                   display: 'grid',
                   gap: '6px',
                 }}
               >
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', fontSize: '12px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', fontSize: '12.5px' }}>
                   {folderTrail.map((f, idx) => (
                     <React.Fragment key={f.id}>
                       {idx > 0 && <span>/</span>}
@@ -858,9 +914,9 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                 </div>
                 <div style={{ maxHeight: 120, overflowY: 'auto', display: 'grid', gap: '4px' }}>
                   {loadingFolders ? (
-                    <span style={{ fontSize: '12px', color: '#756C62' }}>Loading folders...</span>
+                    <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)' }}>Loading folders...</span>
                   ) : driveFolders.length === 0 ? (
-                    <span style={{ fontSize: '12px', color: '#756C62' }}>No subfolders here.</span>
+                    <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)' }}>No subfolders here.</span>
                   ) : (
                     driveFolders.map((f) => (
                       <button
@@ -962,13 +1018,13 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         )}
 
         {vaultBarMsg && (
-          <div style={{ fontSize: '12px', color: vaultBarMsg.startsWith('Error') ? '#8E2D1E' : '#2E6B3E' }}>
+          <div style={{ fontSize: '13px', color: vaultBarMsg.startsWith('Error') ? 'var(--agni-vermilion)' : 'var(--rag-green)' }}>
             {vaultBarMsg}
           </div>
         )}
       </div>
 
-      {/* 3-Rocker Console Navigation: 1. Model Registry -> 2. API Keys -> 3. Process Allocation */}
+      {/* 3-Rocker Console Navigation */}
       <div
         className="saar-rocker"
         style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}
@@ -1004,27 +1060,27 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         </button>
       </div>
 
-      {/* Tab 1: Curated Key Vault Model Registry (Active List + Add from Kosh + Add Custom) */}
+      {/* Tab 1: Curated Key Vault Model Registry */}
       {activeConsoleTab === 'registry' && (
         <section
           key={versionTick}
           style={{
             padding: '16px',
-            border: '1px solid #D6CFC4',
+            border: '1px solid var(--deck-border)',
             borderRadius: '10px',
-            background: '#FAF7F0',
+            background: 'var(--paper-bg)',
             display: 'grid',
             gap: '12px',
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
             <div>
-              <h3 style={{ margin: 0, fontFamily: 'Garamond, "EB Garamond", Georgia, serif', fontSize: '20px' }}>
+              <h3 style={{ margin: 0, fontFamily: 'var(--font-serif)', fontSize: '22px' }}>
                 Active Models in This Key Vault ({activeModels.length})
               </h3>
-              <div style={{ fontSize: '12px', color: '#635B52' }}>
+              <div style={{ fontSize: '13.5px', color: 'var(--ink-muted)' }}>
                 {isOwner
-                  ? 'Add or remove models for this Key Vault without modifying the global Yantra Kosh catalog.'
+                  ? 'Shortlist from Yantra Kosh or fetch & lock new models into your personal Key Vault.'
                   : 'Shared Access Mode (Read-Only): Model roster is controlled by the Key Vault owner.'}
               </div>
             </div>
@@ -1034,15 +1090,14 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                 className="saar-btn saar-btn-sm"
                 onClick={() => setShowAddModel((v) => !v)}
               >
-                {showAddModel ? 'Close Custom Form' : '+ Add Custom Model'}
+                {showAddModel ? 'Close Custom Form' : '+ Fetch & Add Model'}
               </button>
             )}
           </div>
 
-          {/* Active Models Compact Rows */}
           {activeModels.length === 0 ? (
-            <p style={{ margin: 0, fontSize: '13px', color: '#635B52' }}>
-              No active models in this Key Vault. Add one from Yantra Kosh or add a custom model below.
+            <p style={{ margin: 0, fontSize: '14px', color: 'var(--ink-muted)' }}>
+              No active models in this Key Vault. Add one from Yantra Kosh or fetch a provider below.
             </p>
           ) : (
             <div style={{ display: 'grid', gap: '6px' }}>
@@ -1056,13 +1111,13 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                     gap: '8px',
                     padding: '8px 12px',
                     borderRadius: '7px',
-                    border: '1px solid #E5DED2',
-                    background: '#FBF8F1',
+                    border: '1px solid var(--paper-border)',
+                    background: 'var(--chassis-bg)',
                   }}
                 >
                   <div>
-                    <strong style={{ fontSize: '13px', color: '#2B2622' }}>{m.label}</strong>
-                    <div style={{ fontSize: '11.5px', color: '#756C62' }}>
+                    <strong style={{ fontSize: '14.5px', color: 'var(--ink)' }}>{m.label}</strong>
+                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--ink-muted)' }}>
                       ID: {m.id} · {m.capabilities.join(', ')}
                     </div>
                   </div>
@@ -1081,7 +1136,6 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
             </div>
           )}
 
-          {/* Add Back From Yantra Kosh Dropdown (Owner Only) */}
           {isOwner && availableFromKosh.length > 0 && (
             <div
               style={{
@@ -1089,7 +1143,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                 gap: '8px',
                 alignItems: 'center',
                 paddingTop: '8px',
-                borderTop: '1px solid #E5DED2',
+                borderTop: '1px solid var(--paper-border)',
               }}
             >
               <select
@@ -1115,20 +1169,19 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
             </div>
           )}
 
-          {/* Search & Fetch Provider / Model (Owner Only) */}
           {isOwner && showAddModel && (
             <div
               style={{
                 padding: '12px',
                 borderRadius: '8px',
-                border: '1px solid #C8BFB2',
-                background: '#F4EFE4',
+                border: '1px solid var(--deck-border)',
+                background: 'var(--chassis-bg)',
                 display: 'grid',
                 gap: '10px',
               }}
             >
-              <strong style={{ fontSize: '13px' }}>
-                Search &amp; Fetch Live Models (Any Provider)
+              <strong style={{ fontSize: '14px' }}>
+                Step 1: Search, Fetch &amp; Lock Canonical Provider
               </strong>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '8px', alignItems: 'center' }}>
                 <input
@@ -1148,7 +1201,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void handleFetchProviderModels();
                   }}
-                  placeholder="Optional model filter (e.g. mayura, hydrogen)"
+                  placeholder="Optional model filter (e.g. mayura, flash)"
                   style={inputStyle}
                 />
                 <button
@@ -1180,7 +1233,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                     disabled={!selectedDiscoveredModelId}
                     onClick={() => void handleAddDiscoveredModel()}
                   >
-                    + Add to Vault
+                    + Lock into Vault
                   </button>
                 </div>
               )}
@@ -1188,8 +1241,8 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
               {fetchInlineMsg && (
                 <div
                   style={{
-                    fontSize: '12px',
-                    color: fetchInlineMsg.startsWith('Error') ? '#8E2D1E' : '#2E6B3E',
+                    fontSize: '13px',
+                    color: fetchInlineMsg.startsWith('Error') ? 'var(--agni-vermilion)' : 'var(--rag-green)',
                   }}
                 >
                   {fetchInlineMsg}
@@ -1200,7 +1253,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         </section>
       )}
 
-      {/* Tab 2: Selected Models & API Keys (Dynamically populated from Tab 1) */}
+      {/* Tab 2: Selected Models & API Keys */}
       {activeConsoleTab === 'keys' && (
         <VaultPanel
           auth={saarAuth}
@@ -1213,27 +1266,21 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         />
       )}
 
-      {/* Tab 3: Process Allocation (Includes Translation + Explicit Save to Key Vault) */}
+      {/* Tab 3: Process Allocation + Live Pre-Flight API Test */}
       {activeConsoleTab === 'routing' && (
         <section
           key={versionTick}
           style={{
             padding: '16px',
-            border: '1px solid #D6CFC4',
+            border: '1px solid var(--deck-border)',
             borderRadius: '10px',
-            background: '#FAF7F0',
+            background: 'var(--paper-bg)',
             display: 'grid',
             gap: '0.85rem',
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <h3
-              style={{
-                margin: 0,
-                fontFamily: 'Garamond, "EB Garamond", Georgia, serif',
-                fontSize: '20px',
-              }}
-            >
+            <h3 style={{ margin: 0, fontFamily: 'var(--font-serif)', fontSize: '22px' }}>
               Process-to-Model Allocation
             </h3>
             {isOwner && (
@@ -1248,56 +1295,82 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
             )}
           </div>
 
-          <p style={{ margin: 0, fontSize: '0.9rem', color: '#5C5248' }}>
+          <p style={{ margin: 0, fontSize: '14px', color: 'var(--ink-muted)' }}>
             {isOwner
-              ? 'Assign which active model powers each process, then click Save Stage Routing to store inside your encrypted Key Vault.'
+              ? 'Assign a locked-in model to each process and run a live API pre-flight test before capture or churn.'
               : 'Shared Access Mode (Read-Only): Process-to-model allocations are determined by the Key Vault owner.'}
           </p>
 
-          <div style={{ display: 'grid', gap: '0.85rem' }}>
+          <div style={{ display: 'grid', gap: '0.9rem' }}>
             {STAGES.map(({ key, label, hint }) => {
               const options: StageOptionItem[] = getStageOptions(key);
               const currentVal = assignments[key]
                 ? `${assignments[key]!.labId}::${assignments[key]!.modelId}`
                 : '';
+              const testRes = stageTests[key];
 
               return (
-                <div key={key} style={{ display: 'grid', gap: '0.25rem' }}>
-                  <label style={{ fontWeight: 600, fontSize: '13.5px' }}>
+                <div key={key} style={{ display: 'grid', gap: '0.3rem' }}>
+                  <label style={{ fontWeight: 600, fontSize: '15px' }}>
                     {label}
                     <span
                       style={{
                         display: 'block',
                         fontWeight: 400,
-                        fontSize: '0.82rem',
-                        color: '#6B6055',
+                        fontSize: '13px',
+                        color: 'var(--ink-muted)',
                       }}
                     >
                       {hint}
                     </span>
                   </label>
-                  <select
-                    value={currentVal}
-                    disabled={!isOwner}
-                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
-                      handleAssignModel(key, e.target.value)
-                    }
-                    style={{
-                      padding: '0.55rem',
-                      borderRadius: '6px',
-                      border: '1px solid #C8BFB2',
-                      background: isOwner ? '#FBF8F1' : '#EFECE4',
-                      color: '#2B2622',
-                      cursor: isOwner ? 'pointer' : 'not-allowed',
-                    }}
-                  >
-                    <option value="">-- Select Model --</option>
-                    {options.map(({ labId, labName, model }: StageOptionItem) => (
-                      <option key={`${labId}::${model.id}`} value={`${labId}::${model.id}`}>
-                        {labName} — {model.label} ({model.tier})
-                      </option>
-                    ))}
-                  </select>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <select
+                      value={currentVal}
+                      disabled={!isOwner}
+                      onChange={(e: React.ChangeEvent<HTMLSelectElement>) =>
+                        handleAssignModel(key, e.target.value)
+                      }
+                      style={{
+                        ...inputStyle,
+                        flex: 1,
+                        background: isOwner ? 'var(--paper-bg)' : 'var(--chassis-bg)',
+                        cursor: isOwner ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      <option value="">-- Select Model --</option>
+                      {options.map(({ labId, labName, model }: StageOptionItem) => (
+                        <option key={`${labId}::${model.id}`} value={`${labId}::${model.id}`}>
+                          {labName} — {model.label} ({model.tier})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="saar-btn saar-btn-sm"
+                      disabled={!currentVal || testingStage === key}
+                      onClick={() => void handleTestStageApi(key)}
+                      title="Run live pre-flight API check for this stage"
+                    >
+                      {testingStage === key ? 'Testing...' : 'Test API'}
+                    </button>
+                  </div>
+                  {testRes && (
+                    <div
+                      style={{
+                        fontFamily: 'var(--font-mono)',
+                        fontSize: '10.5px',
+                        color: testRes.ok
+                          ? 'var(--rag-green)'
+                          : testRes.status === 'network_or_cors'
+                          ? 'var(--chandan-ochre)'
+                          : 'var(--agni-vermilion)',
+                      }}
+                    >
+                      {testRes.ok ? '✓ ' : '✕ '}
+                      {testRes.message}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1308,10 +1381,10 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
               style={{
                 padding: '8px 10px',
                 borderRadius: '6px',
-                background: '#F3EFE6',
-                border: '1px solid #C8BFB2',
-                fontSize: '12.5px',
-                color: '#3B342D',
+                background: 'var(--chassis-bg)',
+                border: '1px solid var(--deck-border)',
+                fontSize: '13.5px',
+                color: 'var(--ink)',
               }}
             >
               {routingFeedback}
