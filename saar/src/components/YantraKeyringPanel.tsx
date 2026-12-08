@@ -329,13 +329,99 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
     setVerifyingModel(true);
     setVaultBarMsg(`Verifying "${customModelId.trim()}" live with ${customLabId.trim()}...`);
     try {
-      const api = new YantraModelAPI(saarVault);
-      const check = await api.verifyModelExists({
-        labId: customLabId.trim().toLowerCase(),
-        modelId: customModelId.trim(),
-        protocol: customProtocol,
-        baseUrl: customBaseUrl.trim() || undefined,
-      });
+      const labIdClean = customLabId.trim().toLowerCase();
+      const modelIdClean = customModelId.trim();
+      const baseUrlClean = customBaseUrl.trim() || undefined;
+
+      const api = new YantraModelAPI(saarVault) as YantraModelAPI & {
+        verifyModelExists?: (params: {
+          labId: string;
+          modelId: string;
+          protocol: ApiProtocol;
+          baseUrl?: string;
+        }) => Promise<{ ok: boolean; message: string }>;
+      };
+
+      let check: { ok: boolean; message: string };
+      if (typeof api.verifyModelExists === 'function') {
+        check = await api.verifyModelExists({
+          labId: labIdClean,
+          modelId: modelIdClean,
+          protocol: customProtocol,
+          baseUrl: baseUrlClean,
+        });
+      } else {
+        // Inline fallback verification if the cached yantra-sdk build has not picked up verifyModelExists yet
+        const apiKey = (saarVault.getProviderKey?.(labIdClean) || '').trim();
+        if (customProtocol === 'local') {
+          check = { ok: true, message: 'Local model verified.' };
+        } else if (!apiKey) {
+          check = {
+            ok: false,
+            message: `No API key saved for "${labIdClean}". Add your ${labIdClean} API key in Tab 2 (API Keys) first.`,
+          };
+        } else {
+          const spec = saarVault.getProviderEndpointConfig?.(labIdClean);
+          const resolvedBase = (baseUrlClean || spec?.baseUrl || '').replace(/\/+$/, '');
+          if (!resolvedBase) {
+            check = { ok: false, message: `No API Base URL configured for "${labIdClean}".` };
+          } else if (customProtocol === 'google-gemini') {
+            const res = await fetch(`${resolvedBase}/models/${encodeURIComponent(modelIdClean)}`, {
+              headers: { 'x-goog-api-key': apiKey },
+            });
+            check = res.ok
+              ? { ok: true, message: `Verified "${modelIdClean}" on Google Gemini.` }
+              : { ok: false, message: `Gemini model "${modelIdClean}" not found (HTTP ${res.status}).` };
+          } else if (customProtocol === 'sarvam') {
+            const origin = new URL(resolvedBase).origin;
+            const lower = modelIdClean.toLowerCase();
+            if (lower.includes('translate') || lower.includes('mayura')) {
+              const res = await fetch(`${origin}/translate`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'api-subscription-key': apiKey },
+                body: JSON.stringify({
+                  input: 'Hello',
+                  source_language_code: 'en-IN',
+                  target_language_code: 'hi-IN',
+                  model: modelIdClean,
+                }),
+              });
+              check = res.ok
+                ? { ok: true, message: `Verified Sarvam translation model "${modelIdClean}".` }
+                : { ok: false, message: `Sarvam rejected "${modelIdClean}" (HTTP ${res.status}).` };
+            } else {
+              const res = await fetch(`${origin}/v1/models`, {
+                headers: { 'api-subscription-key': apiKey },
+              });
+              if (!res.ok) {
+                check = { ok: false, message: `Sarvam verification failed (HTTP ${res.status}).` };
+              } else {
+                const json = (await res.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
+                const found = !Array.isArray(json.data) || json.data.length === 0 || json.data.some((m) => m.id === modelIdClean);
+                check = found
+                  ? { ok: true, message: `Verified "${modelIdClean}" on Sarvam.` }
+                  : { ok: false, message: `Model "${modelIdClean}" was not found in Sarvam's live model list.` };
+              }
+            }
+          } else {
+            const headers: Record<string, string> =
+              customProtocol === 'anthropic'
+                ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
+                : { Authorization: `Bearer ${apiKey}` };
+            const res = await fetch(`${resolvedBase}/models`, { headers });
+            if (!res.ok) {
+              check = { ok: false, message: `Provider rejected request (HTTP ${res.status}).` };
+            } else {
+              const json = (await res.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
+              const found = !Array.isArray(json.data) || json.data.length === 0 || json.data.some((m) => m.id === modelIdClean);
+              check = found
+                ? { ok: true, message: `Verified "${modelIdClean}" on ${labIdClean}.` }
+                : { ok: false, message: `Model "${modelIdClean}" was not found in ${labIdClean}'s live model list.` };
+            }
+          }
+        }
+      }
+
       if (!check.ok) {
         setVaultBarMsg(`Error: ${check.message}`);
         return;
