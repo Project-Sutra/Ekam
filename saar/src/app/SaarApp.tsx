@@ -72,6 +72,7 @@ import { FolioReader, FolioRunItem, FolioSheet } from './FolioReader';
 import { KshanSyncSheet } from './KshanSyncSheet';
 import { useFormFactor } from './useFormFactor';
 import { YantraKeyringPanel } from '../components/YantraKeyringPanel';
+import { AuthUserProfile, ProfileAvatar } from '../components/ProfileAvatar';
 import {
   getModelsForSaarStage,
   runSaarGenerate,
@@ -105,6 +106,14 @@ type ActiveTab = 'vault' | 'manthan' | 'settings';
 type RunMode = 'shruti_only' | 'shruti_smaran' | 'all_3';
 type CaptureMode = 'record' | 'import';
 type EntryGate = 'auth' | 'workspace' | 'app';
+
+interface BrainstormTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+const MAX_BRAINSTORM_TURNS = 8;
 
 function getCodecBadge(audio?: AudioRecordItem): string {
   if (!audio) return 'IDLE';
@@ -184,9 +193,13 @@ export const SaarApp: React.FC = () => {
     'READY — Flip lever to REC/IMP or open Kshan Sync.'
   );
 
+  // Bounded Brainstorming Chat state (Manthan / Mannan)
+  const [chatTurns, setChatTurns] = useState<BrainstormTurn[]>([]);
+  const [chatInput, setChatInput] = useState<string>('');
+  const [isChatBusy, setIsChatBusy] = useState<boolean>(false);
+
   const isVaultOwner = yantraRegistry.getRole() === 'owner';
 
-  // Available models from Model Registry for each Saar stage (owner's assigned model is first)
   const shrutiModels = getModelsForSaarStage('01_shruti');
   const smaranModels = getModelsForSaarStage('02_smaran');
   const mannanModels = getModelsForSaarStage('03_mannan');
@@ -288,7 +301,7 @@ export const SaarApp: React.FC = () => {
     setEntryGate('auth');
   }
 
-  // --- 2-SCREEN ENTRY GATE (BEFORE SAAR MAIN DECK) ---
+  // --- 2-SCREEN ENTRY GATE ---
   if (entryGate === 'auth') {
     return (
       <AuthGatePanel
@@ -875,51 +888,49 @@ export const SaarApp: React.FC = () => {
       let shruti: ShrutiArtifact;
       let afterShruti: SaarVaultState = vault;
 
-      // Processed-first: if running Smaran/Mannan and a Shruti transcript already exists, reuse it without re-transcribing raw audio
       if (runMode !== 'shruti_only' && existingShruti) {
         shruti = existingShruti;
       } else {
         if (shrutiModel.protocol === 'local') {
-        const enableDiarization =
-          audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
-        shruti = await runShruti(audio, {
-          tier: 1,
-          family: 'local_llama',
-          apiKey: '',
-          languageHint,
-          whisperModel,
-          enableDiarization,
-          onProgress: (msg) => setStatusNote(msg)
-        });
-      } else {
-        const enableDiarization =
-          audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
-        const labId = shrutiModel.labId || shrutiModel.provider;
-        const apiKey =
-          yantraRegistry.getProviderKey(labId) || yantraRegistry.getProviderKey(shrutiModel.provider);
-        const endpointSpec =
-          yantraRegistry.getProviderEndpointConfig?.(labId) ||
-          yantraRegistry.getProviderEndpointConfig?.(shrutiModel.provider);
-        const resolvedModelId =
-          shrutiModel.id.toLowerCase() === 'saaras' || shrutiModel.id.toLowerCase() === 'saarika'
-            ? 'saaras:v4'
-            : shrutiModel.id;
+          const enableDiarization =
+            audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
+          shruti = await runShruti(audio, {
+            tier: 1,
+            family: 'local_llama',
+            apiKey: '',
+            languageHint,
+            whisperModel,
+            enableDiarization,
+            onProgress: (msg) => setStatusNote(msg)
+          });
+        } else {
+          const enableDiarization =
+            audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
+          const labId = shrutiModel.labId || shrutiModel.provider;
+          const apiKey =
+            yantraRegistry.getProviderKey(labId) || yantraRegistry.getProviderKey(shrutiModel.provider);
+          const endpointSpec =
+            yantraRegistry.getProviderEndpointConfig?.(labId) ||
+            yantraRegistry.getProviderEndpointConfig?.(shrutiModel.provider);
+          const resolvedModelId =
+            shrutiModel.id.toLowerCase() === 'saaras' || shrutiModel.id.toLowerCase() === 'saarika'
+              ? 'saaras:v4'
+              : shrutiModel.id;
 
-        shruti = await runShruti(audio, {
-          tier: 2,
-          family: (labId as unknown as 'sarvam' | 'google' | 'local_llama') || 'sarvam',
-          modelId: resolvedModelId,
-          baseUrl: endpointSpec?.baseUrl,
-          authHeader: endpointSpec?.authHeader,
-          authPrefix: endpointSpec?.authPrefix,
-          apiKey,
-          languageHint,
-          enableDiarization,
-          onProgress: (msg) => setStatusNote(msg)
-        });
-      }
+          shruti = await runShruti(audio, {
+            tier: 2,
+            family: (labId as unknown as 'sarvam' | 'google' | 'local_llama') || 'sarvam',
+            modelId: resolvedModelId,
+            baseUrl: endpointSpec?.baseUrl,
+            authHeader: endpointSpec?.authHeader,
+            authPrefix: endpointSpec?.authPrefix,
+            apiKey,
+            languageHint,
+            enableDiarization,
+            onProgress: (msg) => setStatusNote(msg)
+          });
+        }
 
-        // Persist Shruti immediately so a downstream Smaran/Mannan error never loses the transcript
         afterShruti = {
           ...vault,
           shrutis: [shruti, ...vault.shrutis]
@@ -1061,6 +1072,105 @@ export const SaarApp: React.FC = () => {
     }
   }
 
+  // --- Bounded Brainstorming Chat (Manthan / Mannan) ---
+  async function handleSendManthanChat() {
+    const prompt = chatInput.trim();
+    if (!prompt || isChatBusy) return;
+    if (chatTurns.length >= MAX_BRAINSTORM_TURNS * 2) {
+      setStatusNote(`Bounded thread reached ${MAX_BRAINSTORM_TURNS} turns. Reset thread to continue.`);
+      return;
+    }
+    if (!yantraRegistry.isVaultUnlocked()) {
+      setEntryGate('workspace');
+      setStatusNote('Error: Unlock your Key Vault first.');
+      return;
+    }
+    const mnModel = yantraRegistry.getModel(activeMannanModelId);
+    if (!mnModel) {
+      setStatusNote('Error: Select a Mannan model first.');
+      return;
+    }
+
+    const activeMannan =
+      vault.mannans.find((m) => m.id === targetMannanId) || vault.mannans[0] || null;
+    const chosenShrutis = vault.shrutis.filter((s) => selectedShrutiIds.includes(s.id));
+    const chosenSmarans = vault.smarans.filter((s) => selectedSmaranIds.includes(s.id));
+    const chosenPdfs = vault.pdfs.filter((p) => selectedPdfIds.includes(p.id));
+
+    const userTurn: BrainstormTurn = {
+      id: `usr_${Date.now()}`,
+      role: 'user',
+      text: prompt
+    };
+    const nextTurns = [...chatTurns, userTurn];
+    setChatTurns(nextTurns);
+    setChatInput('');
+    setIsChatBusy(true);
+
+    try {
+      const contextBlocks: string[] = [];
+      if (activeMannan) {
+        contextBlocks.push(`=== ACTIVE MANNAN (${activeMannan.title}) ===\n${activeMannan.bodyMarkdown}`);
+      }
+      chosenShrutis.forEach((s) =>
+        contextBlocks.push(`=== SELECTED SHRUTI (${s.engineUsed}) ===\n${resolveShrutiTranscript(s).slice(0, 3000)}`)
+      );
+      chosenSmarans.forEach((s) =>
+        contextBlocks.push(`=== SELECTED SMARAN (${s.title}) ===\n${s.summary.slice(0, 2000)}`)
+      );
+      chosenPdfs.forEach((p) =>
+        contextBlocks.push(`=== SELECTED DOC (${p.fileName}) ===\n${p.extractedText.slice(0, 2000)}`)
+      );
+
+      const historyText = nextTurns
+        .map((t) => `${t.role === 'user' ? 'USER' : 'SAAR'}: ${t.text}`)
+        .join('\n\n');
+
+      const reply = await runSaarGenerate(
+        mnModel.id,
+        'You are Saar Manthan Brainstorming Partner. Stay strictly grounded in the provided Mannan synthesis and selected source artifacts. Be concise, incisive, and structured so the user can promote your response into a Mannan artifact if desired.',
+        `${contextBlocks.join('\n\n')}\n\n=== BRAINSTORMING THREAD ===\n${historyText}`
+      );
+
+      setChatTurns((prev) => [
+        ...prev,
+        { id: `ast_${Date.now()}`, role: 'assistant', text: reply }
+      ]);
+    } catch (err) {
+      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Brainstorming request failed'}`);
+    } finally {
+      setIsChatBusy(false);
+    }
+  }
+
+  async function handleAppendChatToMannan(text: string) {
+    const activeMannan =
+      vault.mannans.find((m) => m.id === targetMannanId) || vault.mannans[0];
+    if (!activeMannan) {
+      await handleSaveChatAsNewMannan(text);
+      return;
+    }
+    const updated: MannanSynthesis = {
+      ...activeMannan,
+      bodyMarkdown: `${activeMannan.bodyMarkdown}\n\n---\n\n### Brainstorm Addition\n${text}`
+    };
+    const nextMannans = vault.mannans.map((m) => (m.id === activeMannan.id ? updated : m));
+    await persist({ ...vault, mannans: nextMannans }, `APPENDED INSIGHT TO "${activeMannan.title}".`);
+  }
+
+  async function handleSaveChatAsNewMannan(text: string) {
+    const title = `Manthan Insight · ${new Date().toLocaleDateString()}`;
+    const created = {
+      id: `mnn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      bodyMarkdown: text,
+      sourceAudioIds: [],
+      createdAt: new Date().toISOString()
+    } as unknown as MannanSynthesis;
+    setTargetMannanId(created.id);
+    await persist({ ...vault, mannans: [created, ...vault.mannans] }, `SAVED NEW MANNAN: ${title}`);
+  }
+
   async function handleLocalVaultExport() {
     try {
       const payload = buildVaultBackupJson(vault);
@@ -1134,6 +1244,8 @@ export const SaarApp: React.FC = () => {
 
   const vaultProviderLabel = (activeShrutiModel?.label || 'MODEL').toUpperCase();
   const manthanProviderLabel = (activeMannanModel?.label || 'MODEL').toUpperCase();
+
+  const authProfile = yantraAuth.getSession() as AuthUserProfile | null;
 
   async function handleTranslateArtifact(
     stage: FolioSheet,
@@ -1563,6 +1675,11 @@ export const SaarApp: React.FC = () => {
             </button>
           </nav>
 
+          <ProfileAvatar
+            user={authProfile}
+            onClick={() => setActiveTab('settings')}
+          />
+
           <button
             type="button"
             className="saar-btn saar-btn-sm"
@@ -1580,20 +1697,20 @@ export const SaarApp: React.FC = () => {
         </div>
       </header>
 
-      {/* Startup Lock Banner (when continuing offline without unlocking a cloud vault) */}
+      {/* Startup Lock Banner */}
       {!yantraRegistry.isVaultUnlocked() && activeTab !== 'settings' && (
         <div
           style={{
             padding: '10px 14px',
-            margin: '8px 16px 0',
+            margin: '8px 0 12px',
             borderRadius: 8,
-            background: 'rgba(184, 93, 59, 0.1)',
-            border: '1px solid #b85d3b',
+            background: 'rgba(232, 122, 54, 0.1)',
+            border: '1px solid var(--kesari-saffron)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
             gap: 10,
-            fontSize: 13
+            fontSize: 14
           }}
         >
           <span>Key Vault is locked. Unlock a Workspace to access your cloud keys and models.</span>
@@ -1814,7 +1931,6 @@ export const SaarApp: React.FC = () => {
               </div>
             </div>
 
-            {/* Dynamic Model Selectors (Read-Only in Shared Access Mode) */}
             <div className="saar-rocker-group">
               <div className="saar-meta-strip">
                 <label style={{ width: '100%' }}>
@@ -1981,7 +2097,7 @@ export const SaarApp: React.FC = () => {
               </div>
 
               {vault.audios.length === 0 ? (
-                <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', margin: '6px 0 0' }}>
+                <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '6px 0 0' }}>
                   No recordings yet. Flip the lever to <strong>REC</strong>/<strong>IMP</strong> or
                   tap <strong>⇄ Kshan</strong>.
                 </p>
@@ -2207,7 +2323,7 @@ export const SaarApp: React.FC = () => {
               <div className="saar-source-col">
                 <div className="saar-deck-heading">Shruti Transcripts ({vault.shrutis.length})</div>
                 {vault.shrutis.length === 0 ? (
-                  <p style={{ fontSize: 12, color: 'var(--ink-muted)', margin: 0 }}>None yet.</p>
+                  <p style={{ fontSize: 13, color: 'var(--ink-muted)', margin: 0 }}>None yet.</p>
                 ) : (
                   vault.shrutis.map((sh) => {
                     const parentAudio = vault.audios.find((a) => a.id === sh.audioId);
@@ -2237,7 +2353,7 @@ export const SaarApp: React.FC = () => {
               <div className="saar-source-col">
                 <div className="saar-deck-heading">Smaran Reflections ({vault.smarans.length})</div>
                 {vault.smarans.length === 0 ? (
-                  <p style={{ fontSize: 12, color: 'var(--ink-muted)', margin: 0 }}>None yet.</p>
+                  <p style={{ fontSize: 13, color: 'var(--ink-muted)', margin: 0 }}>None yet.</p>
                 ) : (
                   vault.smarans.map((s) => (
                     <label key={s.id} className="saar-check-row">
@@ -2261,7 +2377,7 @@ export const SaarApp: React.FC = () => {
               <div className="saar-source-col">
                 <div className="saar-deck-heading">PDFs &amp; Documents ({vault.pdfs.length})</div>
                 {vault.pdfs.length === 0 ? (
-                  <p style={{ fontSize: 12, color: 'var(--ink-muted)', margin: 0 }}>
+                  <p style={{ fontSize: 13, color: 'var(--ink-muted)', margin: 0 }}>
                     Tap + PDF / Doc above.
                   </p>
                 ) : (
@@ -2323,6 +2439,139 @@ export const SaarApp: React.FC = () => {
               singleSheetLabel="MANNAN SYNTHESES"
               emptyPlaceholder="Select any combination of Shruti transcripts, Smaran notes, and PDFs on the deck, then tap Churn Mannan."
             />
+
+            {/* Bounded Brainstorming Thread (Grounded in Active Mannan & Selected Sources) */}
+            <section
+              style={{
+                marginTop: 18,
+                padding: 14,
+                borderRadius: 10,
+                border: '1px solid var(--deck-border)',
+                background: 'var(--chassis-bg)',
+                display: 'grid',
+                gap: 10
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8
+                }}
+              >
+                <div>
+                  <strong style={{ fontFamily: 'var(--font-serif)', fontSize: 17 }}>
+                    Manthan Brainstorm
+                  </strong>
+                  <span
+                    style={{
+                      marginLeft: 8,
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: 9.5,
+                      color: 'var(--ink-muted)'
+                    }}
+                  >
+                    {Math.floor(chatTurns.length / 2)} / {MAX_BRAINSTORM_TURNS} TURNS
+                  </span>
+                </div>
+                {chatTurns.length > 0 && (
+                  <button
+                    type="button"
+                    className="saar-btn saar-btn-sm saar-btn-ghost"
+                    onClick={() => setChatTurns([])}
+                  >
+                    Reset Thread
+                  </button>
+                )}
+              </div>
+
+              {chatTurns.length > 0 && (
+                <div
+                  style={{
+                    maxHeight: 260,
+                    overflowY: 'auto',
+                    display: 'grid',
+                    gap: 8,
+                    padding: 8,
+                    borderRadius: 8,
+                    background: 'var(--paper-bg)',
+                    border: '1px solid var(--paper-border)'
+                  }}
+                >
+                  {chatTurns.map((turn) => (
+                    <div
+                      key={turn.id}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 7,
+                        background:
+                          turn.role === 'user' ? 'var(--chassis-bg)' : 'var(--shweta-white)',
+                        border:
+                          turn.role === 'user'
+                            ? '1px solid var(--deck-border)'
+                            : '1px solid rgba(232, 122, 54, 0.35)'
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: 9,
+                          color: 'var(--ink-muted)',
+                          marginBottom: 4
+                        }}
+                      >
+                        {turn.role === 'user' ? 'YOU' : 'SAAR'}
+                      </div>
+                      <div className="saar-prose" style={{ fontSize: 15 }}>
+                        {turn.text}
+                      </div>
+                      {turn.role === 'assistant' && (
+                        <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="saar-btn saar-btn-sm"
+                            onClick={() => void handleAppendChatToMannan(turn.text)}
+                          >
+                            + Append to Mannan
+                          </button>
+                          <button
+                            type="button"
+                            className="saar-btn saar-btn-sm"
+                            onClick={() => void handleSaveChatAsNewMannan(turn.text)}
+                          >
+                            Save as New Mannan
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  type="text"
+                  className="saar-input"
+                  value={chatInput}
+                  disabled={isChatBusy || chatTurns.length >= MAX_BRAINSTORM_TURNS * 2}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void handleSendManthanChat();
+                  }}
+                  placeholder="Ask a follow-up grounded in your active Mannan & selected sources..."
+                />
+                <button
+                  type="button"
+                  className="saar-btn saar-btn-terracotta"
+                  disabled={isChatBusy || !chatInput.trim() || chatTurns.length >= MAX_BRAINSTORM_TURNS * 2}
+                  onClick={() => void handleSendManthanChat()}
+                >
+                  {isChatBusy ? 'Thinking...' : 'Ask'}
+                </button>
+              </div>
+            </section>
           </main>
         </div>
       )}
@@ -2342,7 +2591,6 @@ export const SaarApp: React.FC = () => {
             </div>
           )}
 
-          {/* Workspace Console: 1. Model Registry -> 2. API Keys -> 3. Process Allocation */}
           <div style={{ marginBottom: 20 }}>
             <YantraKeyringPanel
               onVaultChange={syncModelsFromVault}
@@ -2350,7 +2598,6 @@ export const SaarApp: React.FC = () => {
             />
           </div>
 
-          {/* Compact Saar Storage Health & Audio Purge */}
           <div className="saar-rag-card">
             <div className="saar-rag-top">
               <span>SAAR STORAGE HEALTH</span>
@@ -2399,7 +2646,7 @@ export const SaarApp: React.FC = () => {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(26, 22, 18, 0.55)',
+            background: 'rgba(28, 30, 33, 0.55)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -2412,8 +2659,8 @@ export const SaarApp: React.FC = () => {
             style={{
               maxWidth: 420,
               width: '100%',
-              background: '#FAF7F0',
-              border: '1px solid #C8BFB2',
+              background: 'var(--paper-bg)',
+              border: '1px solid var(--deck-border)',
               borderRadius: 12,
               padding: 20,
               display: 'grid',
@@ -2425,14 +2672,14 @@ export const SaarApp: React.FC = () => {
             <h3
               style={{
                 margin: 0,
-                fontFamily: 'Garamond, "EB Garamond", Georgia, serif',
-                fontSize: 21,
-                color: '#2B2622'
+                fontFamily: 'var(--font-serif)',
+                fontSize: 22,
+                color: 'var(--ink)'
               }}
             >
               Clean Up Tape
             </h3>
-            <p style={{ margin: 0, fontSize: 13.5, color: '#5C544C', lineHeight: 1.45 }}>
+            <p style={{ margin: 0, fontSize: 14.5, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
               Choose how you want to clean up <strong>{deleteTargetAudio.title}</strong>:
             </p>
             <div style={{ display: 'grid', gap: 8, marginTop: 4 }}>
