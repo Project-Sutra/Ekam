@@ -4,6 +4,7 @@ import {
   ModelSpec,
   StorageProvider,
   VaultPanel,
+  YantraModelAPI,
 } from '@project-yantra/yantra-sdk';
 import {
   yantraAuth as saarAuth,
@@ -317,13 +318,29 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
     }
   };
 
+  const [verifyingModel, setVerifyingModel] = useState(false);
+
   const handleAddCustomModel = async () => {
     if (!isOwner) return;
     if (!customLabId.trim() || !customModelId.trim()) {
       setVaultBarMsg('Enter both Provider ID and Model ID.');
       return;
     }
+    setVerifyingModel(true);
+    setVaultBarMsg(`Verifying "${customModelId.trim()}" live with ${customLabId.trim()}...`);
     try {
+      const api = new YantraModelAPI(saarVault);
+      const check = await api.verifyModelExists({
+        labId: customLabId.trim().toLowerCase(),
+        modelId: customModelId.trim(),
+        protocol: customProtocol,
+        baseUrl: customBaseUrl.trim() || undefined,
+      });
+      if (!check.ok) {
+        setVaultBarMsg(`Error: ${check.message}`);
+        return;
+      }
+
       saarVault.addCustomModel({
         labId: customLabId.trim().toLowerCase(),
         labName: customLabName.trim() || customLabId.trim(),
@@ -350,9 +367,11 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
       setShowAddModel(false);
       setVersionTick((v) => v + 1);
       onVaultChange?.();
-      setVaultBarMsg('Custom model added to this Key Vault.');
+      setVaultBarMsg(`Verified & added "${customModelId.trim()}" to this Key Vault.`);
     } catch (err) {
       setVaultBarMsg(`Error: ${(err as Error).message || 'Could not add custom model.'}`);
+    } finally {
+      setVerifyingModel(false);
     }
   };
 
@@ -974,9 +993,10 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                 <button
                   type="button"
                   className="saar-btn saar-btn-terracotta saar-btn-sm"
+                  disabled={verifyingModel}
                   onClick={() => void handleAddCustomModel()}
                 >
-                  Add &amp; Save to Key Vault
+                  {verifyingModel ? 'Verifying Model...' : 'Verify & Add to Key Vault'}
                 </button>
               </div>
             </div>
