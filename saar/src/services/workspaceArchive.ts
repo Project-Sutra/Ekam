@@ -1,6 +1,6 @@
 import { ByodStorage } from '@project-yantra/yantra-sdk';
 import { EMPTY_VAULT_STATE } from '../common/localStore';
-import { SaarVaultState } from '../types/saar';
+import { AudioRecordItem, SaarVaultState } from '../types/saar';
 import { yantraAuth, yantraRegistry } from './yantra';
 
 const ARCHIVE_MANIFEST_NAME = 'saar-workspace-archive';
@@ -21,15 +21,62 @@ export function getActiveArchiveLabel(): string {
   return `${ctx.ws.name} (${ctx.loc.provider} / ${ctx.loc.folderName})`;
 }
 
+async function discoverGoogleDriveAudioFiles(folderId?: string, folderName?: string): Promise<AudioRecordItem[]> {
+  const token = yantraAuth.getSession()?.accessToken;
+  if (!token) return [];
+  try {
+    let targetFolderId = folderId;
+    if (!targetFolderId && folderName) {
+      const fq = encodeURIComponent(
+        `trashed = false and mimeType = 'application/vnd.google-apps.folder' and name = '${folderName.replace(/'/g, "\\'")}'`
+      );
+      const fres = await fetch(
+        `https://www.googleapis.com/drive/v3/files?q=${fq}&fields=files(id)&pageSize=1`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (fres.ok) {
+        const fdata = (await fres.json()) as { files?: Array<{ id: string }> };
+        targetFolderId = fdata.files?.[0]?.id;
+      }
+    }
+    if (!targetFolderId) return [];
+
+    const q = encodeURIComponent(
+      `trashed = false and '${targetFolderId}' in parents and (mimeType contains 'audio/' or name contains '.wav' or name contains '.m4a' or name contains '.webm' or name contains '.mp3')`
+    );
+    const res = await fetch(
+      `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime desc&fields=files(id,name,mimeType,size,modifiedTime)&pageSize=50`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      files?: Array<{ id: string; name: string; mimeType?: string; size?: string; modifiedTime?: string }>;
+    };
+    return (data.files || []).map((f) => ({
+      id: `gdrive_${f.id}`,
+      title: f.name,
+      posture: 'swayam',
+      sourceKind: 'upload',
+      mimeType: f.mimeType || 'audio/wav',
+      sizeBytes: Number(f.size || 0),
+      storagePath: '',
+      createdAtIso: f.modifiedTime || new Date().toISOString(),
+    })) as unknown as AudioRecordItem[];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Loads the Workspace Archive manifest (tapes metadata + Shruti/Smaran/Mannan/PDFs)
  * from the active Workspace's BYOD folder (Google Drive / OneDrive).
- * Returns null if local-only or no remote manifest exists yet.
+ * Falls back to discovering audio files in Google Drive if no manifest exists yet.
  */
 export async function loadWorkspaceArchiveFromCloud(): Promise<SaarVaultState | null> {
   const ctx = getActiveWorkspaceLocation();
   if (!ctx || ctx.loc.provider === 'local') return null;
 
+  let manifestState: SaarVaultState | null = null;
   try {
     const picked = await archiveStorage.openVaultOrFile({
       purpose: 'content',
@@ -40,18 +87,31 @@ export async function loadWorkspaceArchiveFromCloud(): Promise<SaarVaultState | 
       suggestedFileName: ARCHIVE_MANIFEST_NAME,
     } as Parameters<ByodStorage['openVaultOrFile']>[0]);
 
-    if (!picked.contentText) return null;
-    const parsed = JSON.parse(picked.contentText) as Partial<SaarVaultState>;
-    return {
-      audios: Array.isArray(parsed.audios) ? parsed.audios : [],
-      shrutis: Array.isArray(parsed.shrutis) ? parsed.shrutis : [],
-      smarans: Array.isArray(parsed.smarans) ? parsed.smarans : [],
-      mannans: Array.isArray(parsed.mannans) ? parsed.mannans : [],
-      pdfs: Array.isArray(parsed.pdfs) ? parsed.pdfs : [],
-    };
+    if (picked.contentText) {
+      const parsed = JSON.parse(picked.contentText) as Partial<SaarVaultState>;
+      manifestState = {
+        audios: Array.isArray(parsed.audios) ? parsed.audios : [],
+        shrutis: Array.isArray(parsed.shrutis) ? parsed.shrutis : [],
+        smarans: Array.isArray(parsed.smarans) ? parsed.smarans : [],
+        mannans: Array.isArray(parsed.mannans) ? parsed.mannans : [],
+        pdfs: Array.isArray(parsed.pdfs) ? parsed.pdfs : [],
+      };
+    }
   } catch {
-    return null;
+    manifestState = null;
   }
+
+  if (ctx.loc.provider === 'google-drive') {
+    const discovered = await discoverGoogleDriveAudioFiles(ctx.loc.folderId, ctx.loc.folderName);
+    if (discovered.length > 0) {
+      const base = manifestState || { ...EMPTY_VAULT_STATE };
+      const existingTitles = new Set(base.audios.map((a) => a.title));
+      const newOnes = discovered.filter((d) => !existingTitles.has(d.title));
+      return { ...base, audios: [...base.audios, ...newOnes] };
+    }
+  }
+
+  return manifestState;
 }
 
 /**
