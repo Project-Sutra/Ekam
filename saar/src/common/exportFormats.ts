@@ -281,7 +281,12 @@ function buildZipBlob(files: Array<{ name: string; content: string }>): Blob {
   ev.setUint32(16, offset, true);
   ev.setUint16(20, 0, true);
 
-  return new Blob([...localParts, ...centralParts, endRecord], {
+  const zipParts: BlobPart[] = [
+    ...localParts.map((p) => new Uint8Array(p)),
+    ...centralParts.map((p) => new Uint8Array(p)),
+    new Uint8Array(endRecord),
+  ];
+  return new Blob(zipParts, {
     type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   });
 }
