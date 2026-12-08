@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import './saarTheme.css';
-import { AuthGatePanel, WorkspaceGatePanel } from '@project-yantra/yantra-sdk';
+import { AuthGatePanel, WorkspaceGatePanel, YantraModelAPI } from '@project-yantra/yantra-sdk';
 import { exportArtifactFormatted, ExportFormat } from '../common/exportFormats';
 import {
   clearVaultState,
@@ -180,7 +180,6 @@ export const SaarApp: React.FC = () => {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [deleteTargetAudio, setDeleteTargetAudio] = useState<AudioRecordItem | null>(null);
   const [isFolioExpanded, setIsFolioExpanded] = useState<boolean>(false);
-  const [folioLayout, setFolioLayout] = useState<'auto' | 'book' | 'sheet'>('auto');
   const [statusNote, setStatusNote] = useState<string>(
     'READY — Flip lever to REC/IMP or open Kshan Sync.'
   );
@@ -1155,8 +1154,23 @@ export const SaarApp: React.FC = () => {
 
     setIsProcessing(true);
     try {
-      setStatusNote(`TRANSLATING INTO ${lang.toUpperCase()}...`);
-      const translated = await translateSaarText(text, selectedLangObj.code);
+      setStatusNote(
+        `TRANSLATING (${languageHint === 'auto' ? 'AUTO' : languageHint} → ${lang.toUpperCase()})...`
+      );
+      const translationModels = getModelsForSaarStage('04_translation');
+      const translationModelId = translationModels[0]?.id || activeSmaranModelId;
+      let translated: string;
+      if (translationModelId) {
+        const modelApi = new YantraModelAPI(yantraRegistry);
+        translated = await modelApi.translate({
+          modelCatalogId: translationModelId,
+          text,
+          targetLanguage: selectedLangObj.code,
+          sourceLanguage: languageHint
+        });
+      } else {
+        translated = await translateSaarText(text, selectedLangObj.code);
+      }
       if (stage === 'shruti' && audioId) {
         const nextShruti = {
           id: `shr_tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -2029,15 +2043,6 @@ export const SaarApp: React.FC = () => {
                     </button>
                     <button
                       className="saar-btn saar-btn-sm"
-                      onClick={() =>
-                        setFolioLayout((prev) => (prev === 'book' ? 'sheet' : 'book'))
-                      }
-                      title="Toggle between 3D Book Fold and Single Sheet"
-                    >
-                      {folioLayout === 'book' ? 'Single Sheet' : 'Book Fold'}
-                    </button>
-                    <button
-                      className="saar-btn saar-btn-sm"
                       onClick={() => handleToggleListen(activeAudio)}
                     >
                       {showPlayer ? 'Hide Audio' : 'Listen'}
@@ -2068,7 +2073,7 @@ export const SaarApp: React.FC = () => {
                   mannanRuns={mannanFolioRuns}
                   activeSheet={activeSheet}
                   onChangeSheet={setActiveSheet}
-                  formFactor={folioLayout === 'book' ? 'desktop' : folioLayout === 'sheet' ? 'mobile' : formFactor}
+                  formFactor={formFactor}
                 />
               </>
             ) : (
@@ -2311,7 +2316,7 @@ export const SaarApp: React.FC = () => {
               mannanRuns={manthanFolioRuns}
               activeSheet="mannan"
               onChangeSheet={() => {}}
-              formFactor={folioLayout === 'book' ? 'desktop' : folioLayout === 'sheet' ? 'mobile' : formFactor}
+              formFactor={formFactor}
               singleSheetLabel="MANNAN SYNTHESES"
               emptyPlaceholder="Select any combination of Shruti transcripts, Smaran notes, and PDFs on the deck, then tap Churn Mannan."
             />
