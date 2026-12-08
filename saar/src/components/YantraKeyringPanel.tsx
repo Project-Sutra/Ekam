@@ -6,14 +6,25 @@ import {
   VaultPanel,
 } from '@project-yantra/yantra-sdk';
 import {
-  getActiveWorkspace,
-  getModelsForSaarStage,
-  saarAuth,
-  saarVault,
-  SaarStage,
-  saveStageAssignments,
-  StageModelAssignment,
-} from '../services/saarSdkClient';
+  yantraAuth as saarAuth,
+  yantraRegistry as saarVault,
+} from '../services/yantra';
+
+type SaarStage = 'shruti' | 'smaran' | 'mannan' | 'manthan';
+type StageModelAssignment = Partial<Record<SaarStage, { labId: string; modelId: string }>>;
+
+function getActiveWorkspace() {
+  return saarVault.getActiveWorkspace?.() || null;
+}
+
+function getModelsForSaarStage(stage: SaarStage) {
+  const cap = stage === 'shruti' ? 'transcription' : 'chat';
+  return saarVault.getEnabledModelsForStage(cap);
+}
+
+function saveStageAssignments(assignments: StageModelAssignment) {
+  saarVault.setStageAssignments?.(assignments as Record<string, { labId: string; modelId: string }>);
+}
 
 export interface YantraKeyringPanelProps {
   onVaultChange?: () => void;
