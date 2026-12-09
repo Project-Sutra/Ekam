@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import './saarTheme.css';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
@@ -132,6 +132,38 @@ function getCodecBadge(audio?: AudioRecordItem): string {
   return 'PCM';
 }
 
+function isAbortError(err: unknown): boolean {
+  if (!err) return false;
+  if (err instanceof DOMException && err.name === 'AbortError') return true;
+  if (typeof err === 'object' && (err as { name?: string }).name === 'AbortError') return true;
+  if (err instanceof Error && err.message.toLowerCase().includes('aborted')) return true;
+  return false;
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(new DOMException('Operation aborted by user.', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      promise.catch(() => {});
+      reject(new DOMException('Operation aborted by user.', 'AbortError'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 export const SaarApp: React.FC = () => {
   const formFactor = useFormFactor();
   const [entryGate, setEntryGate] = useState<EntryGate>(() => {
@@ -238,6 +270,40 @@ export const SaarApp: React.FC = () => {
   const [chatInput, setChatInput] = useState<string>('');
   const [isChatBusy, setIsChatBusy] = useState<boolean>(false);
 
+  // Abort controllers for cancelling in-flight tape runs, translations, Manthan churns, and brainstorm chat
+  const processAbortRef = useRef<AbortController | null>(null);
+  const mixAbortRef = useRef<AbortController | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      processAbortRef.current?.abort();
+      mixAbortRef.current?.abort();
+      chatAbortRef.current?.abort();
+    };
+  }, []);
+
+  function handleAbortProcessing() {
+    if (!processAbortRef.current) return;
+    processAbortRef.current.abort();
+    processAbortRef.current = null;
+    setStatusNote('STOPPING PROCESS...');
+  }
+
+  function handleAbortManthan() {
+    if (!mixAbortRef.current) return;
+    mixAbortRef.current.abort();
+    mixAbortRef.current = null;
+    setStatusNote('STOPPING MANTHAN...');
+  }
+
+  function handleAbortChat() {
+    if (!chatAbortRef.current) return;
+    chatAbortRef.current.abort();
+    chatAbortRef.current = null;
+    setStatusNote('STOPPING BRAINSTORM...');
+  }
+
   const isVaultOwner = yantraRegistry.getRole() === 'owner';
 
   const shrutiModels = getModelsForSaarStage('01_shruti');
@@ -333,6 +399,9 @@ export const SaarApp: React.FC = () => {
   }
 
   function handleGracefulLogout() {
+    processAbortRef.current?.abort();
+    mixAbortRef.current?.abort();
+    chatAbortRef.current?.abort();
     yantraRegistry.lockVault?.();
     yantraAuth.signOut();
     setShowPlayer(false);
@@ -768,12 +837,13 @@ export const SaarApp: React.FC = () => {
   async function runSmaranViaModel(
     shrutiText: string,
     audio: AudioRecordItem,
-    shrutiId: string
+    shrutiId: string,
+    signal?: AbortSignal
   ): Promise<SmaranArtifact> {
     const model = yantraRegistry.getModel(activeSmaranModelId);
     if (!model) throw new Error('Select a Smaran model first.');
     const systemPrompt = `You are Saar Smaran. Distill this ${audio.posture.toUpperCase()} transcript into a clear, structured reflection with key takeaways, decisions, and open questions. Preserve nuance and Hinglish/Indic terms naturally.`;
-    const summary = await runSaarGenerate(model.id, systemPrompt, shrutiText);
+    const summary = await runSaarGenerate(model.id, systemPrompt, shrutiText, signal);
     return {
       id: `smr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       audioId: audio.id,
@@ -794,10 +864,18 @@ export const SaarApp: React.FC = () => {
       return;
     }
 
+    const controller = new AbortController();
+    processAbortRef.current = controller;
     setIsProcessing(true);
     try {
       setStatusNote(`SMARAN: Structuring via ${yantraRegistry.getModel(activeSmaranModelId)?.label || 'Model'}...`);
-      const smaran = await runSmaranViaModel(resolveShrutiTranscript(shruti), audio, shruti.id);
+      const smaran = await runSmaranViaModel(
+        resolveShrutiTranscript(shruti),
+        audio,
+        shruti.id,
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
       const next: SaarVaultState = {
         ...vault,
         smarans: [smaran, ...vault.smarans]
@@ -805,8 +883,15 @@ export const SaarApp: React.FC = () => {
       setActiveSheet('smaran');
       await persist(next, `CREATED SMARAN FROM "${shruti.engineUsed}".`);
     } catch (err) {
-      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Smaran failed'}`);
+      if (isAbortError(err) || controller.signal.aborted) {
+        setStatusNote('SMARAN STOPPED BY USER.');
+      } else {
+        setStatusNote(`Error: ${err instanceof Error ? err.message : 'Smaran failed'}`);
+      }
     } finally {
+      if (processAbortRef.current === controller) {
+        processAbortRef.current = null;
+      }
       setIsProcessing(false);
     }
   }
@@ -922,8 +1007,11 @@ export const SaarApp: React.FC = () => {
       return;
     }
 
+    const controller = new AbortController();
+    processAbortRef.current = controller;
     setIsProcessing(true);
     try {
+      const { signal } = controller;
       const existingShruti = vault.shrutis.find((s) => s.audioId === audio.id);
       let shruti: ShrutiArtifact;
       let afterShruti: SaarVaultState = vault;
@@ -934,15 +1022,20 @@ export const SaarApp: React.FC = () => {
         if (shrutiModel.protocol === 'local') {
           const enableDiarization =
             audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
-          shruti = await runShruti(audio, {
-            tier: 1,
-            family: 'local_llama',
-            apiKey: '',
-            languageHint,
-            whisperModel,
-            enableDiarization,
-            onProgress: (msg) => setStatusNote(msg)
-          });
+          shruti = await raceWithAbort(
+            runShruti(audio, {
+              tier: 1,
+              family: 'local_llama',
+              apiKey: '',
+              languageHint,
+              whisperModel,
+              enableDiarization,
+              onProgress: (msg) => {
+                if (!signal.aborted) setStatusNote(msg);
+              }
+            }),
+            signal
+          );
         } else {
           const enableDiarization =
             audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
@@ -957,19 +1050,26 @@ export const SaarApp: React.FC = () => {
               ? 'saaras:v4'
               : shrutiModel.id;
 
-          shruti = await runShruti(audio, {
-            tier: 2,
-            family: (labId as unknown as 'sarvam' | 'google' | 'local_llama') || 'sarvam',
-            modelId: resolvedModelId,
-            baseUrl: endpointSpec?.baseUrl,
-            authHeader: endpointSpec?.authHeader,
-            authPrefix: endpointSpec?.authPrefix,
-            apiKey,
-            languageHint,
-            enableDiarization,
-            onProgress: (msg) => setStatusNote(msg)
-          });
+          shruti = await raceWithAbort(
+            runShruti(audio, {
+              tier: 2,
+              family: (labId as unknown as 'sarvam' | 'google' | 'local_llama') || 'sarvam',
+              modelId: resolvedModelId,
+              baseUrl: endpointSpec?.baseUrl,
+              authHeader: endpointSpec?.authHeader,
+              authPrefix: endpointSpec?.authPrefix,
+              apiKey,
+              languageHint,
+              enableDiarization,
+              onProgress: (msg) => {
+                if (!signal.aborted) setStatusNote(msg);
+              }
+            }),
+            signal
+          );
         }
+
+        if (signal.aborted) return;
 
         afterShruti = {
           ...vault,
@@ -978,6 +1078,8 @@ export const SaarApp: React.FC = () => {
         setActiveSheet('shruti');
         await persist(afterShruti, `SHRUTI DONE via ${shruti.engineUsed}.`);
       }
+
+      if (signal.aborted) return;
 
       let nextSmarans = afterShruti.smarans;
       let nextMannans = afterShruti.mannans;
@@ -991,21 +1093,25 @@ export const SaarApp: React.FC = () => {
           smaran = existingSmaran;
         } else {
           setStatusNote(`SMARAN: Structuring via ${smModel?.label || 'Model'}...`);
-          smaran = await runSmaranViaModel(resolveShrutiTranscript(shruti), audio, shruti.id);
+          smaran = await runSmaranViaModel(resolveShrutiTranscript(shruti), audio, shruti.id, signal);
+          if (signal.aborted) return;
           nextSmarans = [smaran, ...afterShruti.smarans];
         }
 
         let completedEngineLabel = smModel?.label || shruti.engineUsed;
 
         if (runMode === 'all_3') {
+          if (signal.aborted) return;
           const mnModel = yantraRegistry.getModel(activeMannanModelId);
           if (!mnModel) throw new Error('Select a Mannan model first.');
           setStatusNote(`MANNAN: Synthesizing via ${mnModel.label}...`);
           const bodyMarkdown = await runSaarGenerate(
             mnModel.id,
             'You are Saar Mannan. Synthesize this reflection into a concise, high-signal executive digest in clean Markdown.',
-            smaran.summary
+            smaran.summary,
+            signal
           );
+          if (signal.aborted) return;
           const mannan = {
             id: `mnn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             title: `${audio.title} · ${mnModel.label}`,
@@ -1018,6 +1124,7 @@ export const SaarApp: React.FC = () => {
           completedEngineLabel = mnModel.label;
         }
 
+        if (signal.aborted) return;
         const finalVault: SaarVaultState = {
           ...afterShruti,
           smarans: nextSmarans,
@@ -1030,8 +1137,15 @@ export const SaarApp: React.FC = () => {
         );
       }
     } catch (err) {
-      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Processing failed'}`);
+      if (isAbortError(err) || controller.signal.aborted) {
+        setStatusNote('PROCESS STOPPED BY USER.');
+      } else {
+        setStatusNote(`Error: ${err instanceof Error ? err.message : 'Processing failed'}`);
+      }
     } finally {
+      if (processAbortRef.current === controller) {
+        processAbortRef.current = null;
+      }
       setIsProcessing(false);
     }
   }
@@ -1062,6 +1176,8 @@ export const SaarApp: React.FC = () => {
     }
 
     const existing = vault.mannans.find((m) => m.id === targetMannanId);
+    const controller = new AbortController();
+    mixAbortRef.current = controller;
     setIsMixing(true);
     try {
       setStatusNote(
@@ -1083,8 +1199,10 @@ export const SaarApp: React.FC = () => {
       const bodyMarkdown = await runSaarGenerate(
         mnModel.id,
         'You are Saar Manthan. Churn and synthesize all provided transcripts, reflections, and documents into one cohesive, deeply structured Markdown synthesis with themes, contradictions, insights, and next actions.',
-        parts.join('\n\n')
+        parts.join('\n\n'),
+        controller.signal
       );
+      if (controller.signal.aborted) return;
 
       const sourceAudioIds = Array.from(
         new Set([
@@ -1119,8 +1237,15 @@ export const SaarApp: React.FC = () => {
         `${mixMode === 'existing' && existing ? 'MERGED' : 'CREATED'} MANNAN: ${mixed.title}`
       );
     } catch (err) {
-      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Manthan synthesis failed'}`);
+      if (isAbortError(err) || controller.signal.aborted) {
+        setStatusNote('MANTHAN STOPPED BY USER.');
+      } else {
+        setStatusNote(`Error: ${err instanceof Error ? err.message : 'Manthan synthesis failed'}`);
+      }
     } finally {
+      if (mixAbortRef.current === controller) {
+        mixAbortRef.current = null;
+      }
       setIsMixing(false);
     }
   }
@@ -1158,6 +1283,8 @@ export const SaarApp: React.FC = () => {
     const nextTurns = [...chatTurns, userTurn];
     setChatTurns(nextTurns);
     setChatInput('');
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
     setIsChatBusy(true);
 
     try {
@@ -1182,16 +1309,25 @@ export const SaarApp: React.FC = () => {
       const reply = await runSaarGenerate(
         mnModel.id,
         'You are Saar Manthan Brainstorming Partner. Stay strictly grounded in the provided Mannan synthesis and selected source artifacts. Be concise, incisive, and structured so the user can promote your response into a Mannan artifact if desired.',
-        `${contextBlocks.join('\n\n')}\n\n=== BRAINSTORMING THREAD ===\n${historyText}`
+        `${contextBlocks.join('\n\n')}\n\n=== BRAINSTORMING THREAD ===\n${historyText}`,
+        controller.signal
       );
+      if (controller.signal.aborted) return;
 
       setChatTurns((prev) => [
         ...prev,
         { id: `ast_${Date.now()}`, role: 'assistant', text: reply }
       ]);
     } catch (err) {
-      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Brainstorming request failed'}`);
+      if (isAbortError(err) || controller.signal.aborted) {
+        setStatusNote('BRAINSTORM STOPPED BY USER.');
+      } else {
+        setStatusNote(`Error: ${err instanceof Error ? err.message : 'Brainstorming request failed'}`);
+      }
     } finally {
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+      }
       setIsChatBusy(false);
     }
   }
@@ -1317,6 +1453,8 @@ export const SaarApp: React.FC = () => {
       TRANSLATE_LANGUAGES.find((l) => l.code === targetTranslateLang) || TRANSLATE_LANGUAGES[0];
     const lang = selectedLangObj.label;
 
+    const controller = new AbortController();
+    processAbortRef.current = controller;
     setIsProcessing(true);
     try {
       setStatusNote(
@@ -1331,14 +1469,16 @@ export const SaarApp: React.FC = () => {
           modelCatalogId: translationModelId,
           text,
           targetLanguage: selectedLangObj.code,
-          sourceLanguage: languageHint
+          sourceLanguage: languageHint,
+          signal: controller.signal
         };
         translated = await modelApi.translate(
           translatePayload as Parameters<YantraModelAPI['translate']>[0]
         );
       } else {
-        translated = await translateSaarText(text, selectedLangObj.code);
+        translated = await translateSaarText(text, selectedLangObj.code, undefined, controller.signal);
       }
+      if (controller.signal.aborted) return;
       if (stage === 'shruti' && audioId) {
         const nextShruti = {
           id: `shr_tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1379,8 +1519,15 @@ export const SaarApp: React.FC = () => {
         );
       }
     } catch (err) {
-      setStatusNote(`Error: ${err instanceof Error ? err.message : 'Translation failed'}`);
+      if (isAbortError(err) || controller.signal.aborted) {
+        setStatusNote('TRANSLATION STOPPED BY USER.');
+      } else {
+        setStatusNote(`Error: ${err instanceof Error ? err.message : 'Translation failed'}`);
+      }
     } finally {
+      if (processAbortRef.current === controller) {
+        processAbortRef.current = null;
+      }
       setIsProcessing(false);
     }
   }
@@ -1960,14 +2107,22 @@ export const SaarApp: React.FC = () => {
 
                 <div className="saar-capture-pair">
                   <button
-                    className="saar-btn"
-                    onClick={recState !== 'idle' ? handleCancelRecording : processSelectedAudio}
-                    disabled={recState === 'idle' && (!activeAudio || isProcessing)}
+                    className={
+                      recState === 'idle' && isProcessing ? 'saar-btn saar-btn-danger' : 'saar-btn'
+                    }
+                    onClick={
+                      recState !== 'idle'
+                        ? handleCancelRecording
+                        : isProcessing
+                        ? handleAbortProcessing
+                        : processSelectedAudio
+                    }
+                    disabled={recState === 'idle' && !isProcessing && !activeAudio}
                   >
                     {recState !== 'idle'
                       ? 'Cancel'
                       : isProcessing
-                      ? 'Distilling...'
+                      ? '■ Stop'
                       : 'Run Tape'}
                   </button>
 
@@ -2206,6 +2361,16 @@ export const SaarApp: React.FC = () => {
                     </div>
                   </div>
                   <div className="saar-run-actions">
+                    {isProcessing && (
+                      <button
+                        type="button"
+                        className="saar-btn saar-btn-sm saar-btn-danger"
+                        onClick={handleAbortProcessing}
+                        title="Abort the current running stage or translation"
+                      >
+                        ■ Stop
+                      </button>
+                    )}
                     <button
                       className="saar-btn saar-btn-sm"
                       onClick={() => setIsFolioExpanded((v) => !v)}
@@ -2340,12 +2505,11 @@ export const SaarApp: React.FC = () => {
                   />
                 </label>
                 <button
-                  className="saar-btn saar-btn-terracotta"
-                  onClick={runManthanMix}
-                  disabled={isMixing}
+                  className={isMixing ? 'saar-btn saar-btn-danger' : 'saar-btn saar-btn-terracotta'}
+                  onClick={isMixing ? handleAbortManthan : runManthanMix}
                 >
                   {isMixing
-                    ? 'Churning...'
+                    ? '■ Stop'
                     : mixMode === 'existing'
                     ? 'Merge Mannan'
                     : 'Churn Mannan'}
@@ -2480,6 +2644,18 @@ export const SaarApp: React.FC = () => {
                   BOOK FOLIO
                 </div>
               </div>
+              {(isProcessing || isMixing) && (
+                <div className="saar-run-actions">
+                  <button
+                    type="button"
+                    className="saar-btn saar-btn-sm saar-btn-danger"
+                    onClick={isMixing ? handleAbortManthan : handleAbortProcessing}
+                    title="Stop active synthesis or translation"
+                  >
+                    ■ Stop
+                  </button>
+                </div>
+              )}
             </div>
 
             <FolioReader
@@ -2617,11 +2793,17 @@ export const SaarApp: React.FC = () => {
                 />
                 <button
                   type="button"
-                  className="saar-btn saar-btn-terracotta"
-                  disabled={isChatBusy || !chatInput.trim() || chatTurns.length >= MAX_BRAINSTORM_TURNS * 2}
-                  onClick={() => void handleSendManthanChat()}
+                  className={isChatBusy ? 'saar-btn saar-btn-danger' : 'saar-btn saar-btn-terracotta'}
+                  disabled={!isChatBusy && (!chatInput.trim() || chatTurns.length >= MAX_BRAINSTORM_TURNS * 2)}
+                  onClick={() => {
+                    if (isChatBusy) {
+                      handleAbortChat();
+                    } else {
+                      void handleSendManthanChat();
+                    }
+                  }}
                 >
-                  {isChatBusy ? 'Thinking...' : 'Ask'}
+                  {isChatBusy ? '■ Stop' : 'Ask'}
                 </button>
               </div>
             </section>
