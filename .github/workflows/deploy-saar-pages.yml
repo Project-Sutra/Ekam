@@ -31,12 +31,13 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install dependencies
+      - name: Install dependencies (with latest yantra-sdk)
         working-directory: saar
         run: |
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
-          npm install
+          npm install --ignore-scripts
+          npm update @project-yantra/yantra-sdk --ignore-scripts || true
 
       - name: Build yantra-sdk dist
         working-directory: saar/node_modules/@project-yantra/yantra-sdk
@@ -45,8 +46,8 @@ jobs:
       - name: Build Saar Web Bundle
         working-directory: saar
         env:
-          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-          VITE_MICROSOFT_CLIENT_ID: ${{ vars.VITE_MICROSOFT_CLIENT_ID }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_MICROSOFT_CLIENT_ID: ${{ vars.VITE_MICROSOFT_CLIENT_ID || secrets.VITE_MICROSOFT_CLIENT_ID }}
         run: |
           npx tsc --noEmit
           npx vite build --base=./
