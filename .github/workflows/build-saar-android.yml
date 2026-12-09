@@ -28,13 +28,16 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install dependencies (with latest yantra-sdk)
+      - name: Install dependencies (with latest yantra-sdk & @capacitor/app)
         working-directory: saar
         run: |
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
           npm install
           npm update @project-yantra/yantra-sdk || true
+          if ! node -e "require.resolve('@capacitor/app')" 2>/dev/null; then
+            npm install @capacitor/app --no-save
+          fi
 
       - name: Build yantra-sdk dist
         working-directory: saar/node_modules/@project-yantra/yantra-sdk
@@ -56,6 +59,28 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+
+      - name: Register saar:// OAuth Deep-Link in AndroidManifest.xml
+        working-directory: saar
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text(encoding="utf-8")
+          if 'android:scheme="saar"' not in text:
+              intent_filter = '''            <intent-filter>
+                  <action android:name="android.intent.action.VIEW" />
+                  <category android:name="android.intent.category.DEFAULT" />
+                  <category android:name="android.intent.category.BROWSABLE" />
+                  <data android:scheme="saar" android:host="oauth" />
+              </intent-filter>
+          </activity>'''
+              text = text.replace("</activity>", intent_filter, 1)
+              manifest.write_text(text, encoding="utf-8")
+              print("Added saar://oauth deep-link intent-filter to AndroidManifest.xml")
+          else:
+              print("saar://oauth intent-filter already present")
+          PY
 
       - name: Restore Saar APK Launcher Icons
         working-directory: saar
