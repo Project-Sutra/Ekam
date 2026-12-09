@@ -28,12 +28,13 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install dependencies
+      - name: Install dependencies (with latest yantra-sdk)
         working-directory: saar
         run: |
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
           npm install
+          npm update @project-yantra/yantra-sdk || true
 
       - name: Build yantra-sdk dist
         working-directory: saar/node_modules/@project-yantra/yantra-sdk
@@ -41,6 +42,9 @@ jobs:
 
       - name: Build Saar Web Bundle
         working-directory: saar
+        env:
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_MICROSOFT_CLIENT_ID: ${{ secrets.VITE_MICROSOFT_CLIENT_ID }}
         run: |
           npx tsc --noEmit
           npx vite build --base=./
@@ -52,6 +56,30 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+
+      - name: Restore Saar APK Launcher Icons
+        working-directory: saar
+        run: |
+          ICON_SRC=""
+          for candidate in "public/icons/icon-512.png" "public/icons/icon-192.png" "dist/icons/icon-512.png" "dist/icons/icon-192.png"; do
+            if [ -f "$candidate" ]; then
+              ICON_SRC="$candidate"
+              break
+            fi
+          done
+          if [ -n "$ICON_SRC" ]; then
+            echo "Applying Saar launcher icon from $ICON_SRC"
+            rm -rf android/app/src/main/res/mipmap-anydpi-v26
+            for dir in android/app/src/main/res/mipmap-*; do
+              if [ -d "$dir" ]; then
+                cp "$ICON_SRC" "$dir/ic_launcher.png"
+                cp "$ICON_SRC" "$dir/ic_launcher_round.png"
+                cp "$ICON_SRC" "$dir/ic_launcher_foreground.png"
+              fi
+            done
+          else
+            echo "Warning: No Saar icon PNG found in public/icons/ or dist/icons/"
+          fi
 
       - name: Build Debug APK
         working-directory: saar/android
