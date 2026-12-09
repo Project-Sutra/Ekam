@@ -38,8 +38,14 @@ jobs:
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
           npm install --ignore-scripts
           rm -rf node_modules/@project-yantra/yantra-sdk
-          npm install https://github.com/Project-Yantra/yantra-sdk.git --no-save --ignore-scripts
-          grep -q "mountApkReturnOverlay" node_modules/@project-yantra/yantra-sdk/src/auth/yantraAuth.ts && echo "Verified: latest yantraAuth.ts with APK bridge overlay loaded"
+          git clone --depth 1 https://github.com/Project-Yantra/yantra-sdk.git node_modules/@project-yantra/yantra-sdk
+          git -C node_modules/@project-yantra/yantra-sdk log -1 --oneline
+          if grep -q "mountApkReturnOverlay" node_modules/@project-yantra/yantra-sdk/src/auth/yantraAuth.ts; then
+            echo "Verified: latest yantraAuth.ts with APK bridge overlay loaded"
+          else
+            echo "ERROR: mountApkReturnOverlay not found in yantra-sdk/src/auth/yantraAuth.ts"
+            exit 1
+          fi
 
       - name: Build yantra-sdk dist
         working-directory: saar/node_modules/@project-yantra/yantra-sdk
