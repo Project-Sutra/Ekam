@@ -69,30 +69,33 @@ export async function runSaarTranscribe(
   modelCatalogId: string,
   audioBlob: Blob,
   fileName?: string,
-  languageCode?: string
+  languageCode?: string,
+  signal?: AbortSignal
 ): Promise<string> {
-  return yantraModelApi.transcribe({ modelCatalogId, audioBlob, fileName, languageCode });
+  return yantraModelApi.transcribe({ modelCatalogId, audioBlob, fileName, languageCode, signal });
 }
 
 export async function runSaarGenerate(
   modelCatalogId: string,
   systemPrompt: string,
-  userPrompt: string
+  userPrompt: string,
+  signal?: AbortSignal
 ): Promise<string> {
-  return yantraModelApi.generate({ modelCatalogId, systemPrompt, userPrompt });
+  return yantraModelApi.generate({ modelCatalogId, systemPrompt, userPrompt, signal });
 }
 
 export async function translateSaarText(
   text: string,
   targetLanguage: string,
-  preferredModelId?: string
+  preferredModelId?: string,
+  signal?: AbortSignal
 ): Promise<string> {
   const candidates = getModelsForSaarStage('04_translation');
   const modelId = preferredModelId || candidates[0]?.id || '';
   if (!modelId) {
     throw new Error('No translation model available in your Yantra catalog.');
   }
-  return yantraModelApi.translate({ modelCatalogId: modelId, text, targetLanguage });
+  return yantraModelApi.translate({ modelCatalogId: modelId, text, targetLanguage, signal });
 }
 
 export function createSaarEnvelope<T>(
