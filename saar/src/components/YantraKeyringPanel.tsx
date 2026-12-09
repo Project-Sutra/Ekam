@@ -422,8 +422,8 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         baseUrl = 'https://api.sarvam.ai';
         protocol = 'sarvam';
         const sarvamKnown: DiscoveredModelItem[] = [
-          { id: 'mayura:v1', label: 'Mayura v1 (Translate)', capabilities: ['chat'] as ModelSpec['capabilities'] },
-          { id: 'sarvam-translate:v1', label: 'Sarvam Translate v1', capabilities: ['chat'] as ModelSpec['capabilities'] },
+          { id: 'mayura:v1', label: 'Mayura v1 (Translate)', capabilities: ['translation'] as unknown as ModelSpec['capabilities'] },
+          { id: 'sarvam-translate:v1', label: 'Sarvam Translate v1', capabilities: ['translation'] as unknown as ModelSpec['capabilities'] },
           { id: 'saaras:v4', label: 'Saaras v4 (STT)', capabilities: ['audio', 'transcription'] as ModelSpec['capabilities'] },
           { id: 'saaras:v3', label: 'Saaras v3 (STT)', capabilities: ['audio', 'transcription'] as ModelSpec['capabilities'] },
           { id: 'sarvam-105b', label: 'Sarvam-105B', capabilities: ['chat', 'reasoning'] as ModelSpec['capabilities'] },
@@ -693,7 +693,10 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
 
   const getStageOptions = (stage: ExtendedStage): StageOptionItem[] => {
     if (stage === 'translation') {
-      return saarVault.getEnabledModelsForStage('chat');
+      const tr = saarVault.getEnabledModelsForStage(
+        'translation' as Parameters<typeof saarVault.getEnabledModelsForStage>[0]
+      );
+      return tr.length > 0 ? tr : saarVault.getEnabledModelsForStage('chat');
     }
     return getModelsForSaarStage(stage);
   };
