@@ -28,7 +28,7 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install dependencies (with latest yantra-sdk & @capacitor/app)
+      - name: Install dependencies (with latest yantra-sdk & @capacitor/app v7)
         working-directory: saar
         run: |
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
@@ -36,7 +36,7 @@ jobs:
           npm install
           npm update @project-yantra/yantra-sdk || true
           if ! node -e "require.resolve('@capacitor/app')" 2>/dev/null; then
-            npm install @capacitor/app --no-save
+            npm install @capacitor/app@^7.0.0 --no-save
           fi
 
       - name: Build yantra-sdk dist
