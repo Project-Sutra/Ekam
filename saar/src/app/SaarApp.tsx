@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import './saarTheme.css';
+import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import { AuthGatePanel, WorkspaceGatePanel, YantraModelAPI } from '@project-yantra/yantra-sdk';
 import { exportArtifactFormatted, ExportFormat } from '../common/exportFormats';
 import {
@@ -137,6 +139,44 @@ export const SaarApp: React.FC = () => {
     if (yantraAuth.getSession()?.provider === 'local') return 'app';
     return yantraRegistry.isVaultUnlocked() ? 'app' : 'workspace';
   });
+
+  // Wire Capacitor 7 App plugin deep-link listener (warm resume + cold start) and auth-updated event
+  useEffect(() => {
+    const syncGateFromAuth = () => {
+      if (yantraAuth.isUnlocked()) {
+        setEntryGate((prev) => (prev === 'auth' ? 'workspace' : prev));
+      }
+    };
+
+    window.addEventListener('yantra:auth-updated', syncGateFromAuth);
+
+    let urlHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      const handleIncomingUrl = (url?: string) => {
+        if (!url) return;
+        if (yantraAuth.handleOAuthCallbackUrl(url)) {
+          setEntryGate((prev) => (prev === 'auth' ? 'workspace' : prev));
+        }
+      };
+
+      void CapacitorApp.getLaunchUrl()
+        .then((launch) => handleIncomingUrl(launch?.url))
+        .catch(() => {});
+
+      void CapacitorApp.addListener('appUrlOpen', (event) => {
+        handleIncomingUrl(event?.url);
+      })
+        .then((listener) => {
+          urlHandle = listener;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      window.removeEventListener('yantra:auth-updated', syncGateFromAuth);
+      void urlHandle?.remove();
+    };
+  }, []);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('vault');
   const [captureMode, setCaptureMode] = useState<CaptureMode>('record');
