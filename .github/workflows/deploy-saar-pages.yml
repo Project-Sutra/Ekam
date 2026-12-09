@@ -31,13 +31,15 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install dependencies (with latest yantra-sdk)
+      - name: Install dependencies (force latest yantra-sdk HEAD)
         working-directory: saar
         run: |
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
           npm install --ignore-scripts
-          npm update @project-yantra/yantra-sdk --ignore-scripts || true
+          rm -rf node_modules/@project-yantra/yantra-sdk
+          npm install https://github.com/Project-Yantra/yantra-sdk.git --no-save --ignore-scripts
+          grep -q "mountApkReturnOverlay" node_modules/@project-yantra/yantra-sdk/src/auth/yantraAuth.ts && echo "Verified: latest yantraAuth.ts with APK bridge overlay loaded"
 
       - name: Build yantra-sdk dist
         working-directory: saar/node_modules/@project-yantra/yantra-sdk
