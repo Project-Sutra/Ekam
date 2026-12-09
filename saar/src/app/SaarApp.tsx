@@ -983,10 +983,19 @@ export const SaarApp: React.FC = () => {
       let nextMannans = afterShruti.mannans;
 
       if (runMode === 'shruti_smaran' || runMode === 'all_3') {
+        const existingSmaran = afterShruti.smarans.find((s) => s.audioId === audio.id);
         const smModel = yantraRegistry.getModel(activeSmaranModelId);
-        setStatusNote(`SMARAN: Structuring via ${smModel?.label || 'Model'}...`);
-        const smaran = await runSmaranViaModel(shruti.transcript, audio, shruti.id);
-        nextSmarans = [smaran, ...afterShruti.smarans];
+        let smaran: SmaranArtifact;
+
+        if (runMode === 'all_3' && existingSmaran) {
+          smaran = existingSmaran;
+        } else {
+          setStatusNote(`SMARAN: Structuring via ${smModel?.label || 'Model'}...`);
+          smaran = await runSmaranViaModel(resolveShrutiTranscript(shruti), audio, shruti.id);
+          nextSmarans = [smaran, ...afterShruti.smarans];
+        }
+
+        let completedEngineLabel = smModel?.label || shruti.engineUsed;
 
         if (runMode === 'all_3') {
           const mnModel = yantraRegistry.getModel(activeMannanModelId);
@@ -1006,6 +1015,7 @@ export const SaarApp: React.FC = () => {
           } as unknown as MannanSynthesis;
           nextMannans = [mannan, ...afterShruti.mannans];
           setTargetMannanId(mannan.id);
+          completedEngineLabel = mnModel.label;
         }
 
         const finalVault: SaarVaultState = {
@@ -1014,7 +1024,10 @@ export const SaarApp: React.FC = () => {
           mannans: nextMannans
         };
         setActiveSheet(runMode === 'all_3' ? 'mannan' : 'smaran');
-        await persist(finalVault, `DONE · "${audio.title}" via ${shruti.engineUsed}.`);
+        await persist(
+          finalVault,
+          `${runMode === 'all_3' ? 'MANNAN' : 'SMARAN'} DONE · "${audio.title}" via ${completedEngineLabel}.`
+        );
       }
     } catch (err) {
       setStatusNote(`Error: ${err instanceof Error ? err.message : 'Processing failed'}`);
