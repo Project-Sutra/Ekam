@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ModelSpec,
-  StorageProvider,
   VaultPanel,
 } from '@project-yantra/yantra-sdk';
 import {
@@ -30,13 +29,7 @@ interface StageOptionItem {
   model: ModelSpec;
 }
 
-interface DriveFolderItem {
-  id: string;
-  name: string;
-}
-
 type ConsoleTab = 'registry' | 'keys' | 'routing';
-type VaultActionPanel = 'none' | 'new' | 'open' | 'invite' | 'save';
 
 const STAGES: Array<{ key: ExtendedStage; label: string; hint: string }> = [
   { key: 'shruti', label: 'Shruti (Capture & Transcription)', hint: 'Speech-to-text and audio intake' },
@@ -44,12 +37,6 @@ const STAGES: Array<{ key: ExtendedStage; label: string; hint: string }> = [
   { key: 'mannan', label: 'Mannan (Deep Reflection)', hint: 'Synthesis, patterns, and insights' },
   { key: 'manthan', label: 'Manthan (Group Churn & Synthesis)', hint: 'Collaborative synthesis across shared tapes' },
   { key: 'translation', label: 'Translation', hint: 'Translate transcripts, reflections, and syntheses' },
-];
-
-const STORAGE_TARGETS: Array<{ value: StorageProvider; label: string }> = [
-  { value: 'google-drive', label: 'Google Drive' },
-  { value: 'onedrive', label: 'Microsoft OneDrive' },
-  { value: 'local', label: 'Local Device File' },
 ];
 
 export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
@@ -64,30 +51,11 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
   const [routingFeedback, setRoutingFeedback] = useState('');
   const [isSavingRouting, setIsSavingRouting] = useState(false);
   const [versionTick, setVersionTick] = useState(0);
+  const [vaultBarMsg, setVaultBarMsg] = useState('');
 
   // Live API Preflight Test State (Tab 3)
   const [stageTests, setStageTests] = useState<Partial<Record<ExtendedStage, PreflightResult>>>({});
   const [testingStage, setTestingStage] = useState<ExtendedStage | null>(null);
-
-  // Independent Ecosystem Key Vault Bar state
-  const initialVaultCfg = saarVault.getKeyVaultStorageConfig();
-  const [vaultAction, setVaultAction] = useState<VaultActionPanel>('none');
-  const [vaultProvider, setVaultProvider] = useState<StorageProvider>(initialVaultCfg.provider);
-  const [vaultFolderName, setVaultFolderName] = useState<string>(initialVaultCfg.folderName || 'YantraVault');
-  const [vaultFolderId, setVaultFolderId] = useState<string | undefined>(initialVaultCfg.folderId);
-  const [vaultFileName, setVaultFileName] = useState<string>(initialVaultCfg.fileName || 'my-key-vault');
-  const [vaultPassphrase, setVaultPassphrase] = useState('');
-  const [vaultConfirmPassphrase, setVaultConfirmPassphrase] = useState('');
-  const [invitePasscode, setInvitePasscode] = useState('');
-  const [vaultBusy, setVaultBusy] = useState(false);
-  const [vaultBarMsg, setVaultBarMsg] = useState('');
-
-  // Nested Google Drive Folder Picker state for Key Vault location
-  const [showFolderPicker, setShowFolderPicker] = useState(false);
-  const [folderTrail, setFolderTrail] = useState<DriveFolderItem[]>([{ id: 'root', name: 'My Drive' }]);
-  const [driveFolders, setDriveFolders] = useState<DriveFolderItem[]>([]);
-  const [loadingFolders, setLoadingFolders] = useState(false);
-  const [newSubfolderName, setNewSubfolderName] = useState('');
 
   // Curated Yantra Kosh Model Roster state (Tab 1 — end users select only from catalog.json)
   const [selectedKoshModelId, setSelectedKoshModelId] = useState('');
@@ -107,10 +75,13 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
   const wsLoc = activeWs
     ? saarVault.listStorageLocations().find((s) => s.id === activeWs.storageId)
     : undefined;
-  const isUnlocked = saarVault.isVaultUnlocked();
+
+  const vaultStatus = saarVault.getKeyVaultStatus();
+  const isUnlocked = vaultStatus === 'unlocked';
   const isSharedReadOnly = isUnlocked && saarVault.getRole() !== 'owner';
   const canEditWorkspace = !isSharedReadOnly;
   const savedVaultDescriptors = saarVault.listVaultDescriptors();
+  const activeVaultDesc = saarVault.getActiveVaultDescriptor();
   const liveVaultCfg = saarVault.getKeyVaultStorageConfig();
 
   const selectedModels = saarVault.listAllModels();
@@ -131,181 +102,6 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
     );
   });
 
-  const loadDriveFolders = async (parentId: string) => {
-    const token =
-      saarAuth.getCloudAccessToken?.('google-drive') || saarAuth.getSession()?.accessToken;
-    if (!token) {
-      setVaultBarMsg('Sign in with Google to browse Google Drive folders.');
-      return;
-    }
-    setLoadingFolders(true);
-    try {
-      const q = encodeURIComponent(
-        `trashed = false and mimeType = 'application/vnd.google-apps.folder' and '${parentId}' in parents`
-      );
-      const res = await fetch(
-        `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=name&fields=files(id,name)&pageSize=50`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      if (!res.ok) throw new Error(`Drive folder list failed (HTTP ${res.status}).`);
-      const data = (await res.json()) as { files?: DriveFolderItem[] };
-      setDriveFolders(data.files || []);
-    } catch (err) {
-      setVaultBarMsg(err instanceof Error ? err.message : 'Unable to load Drive folders.');
-    } finally {
-      setLoadingFolders(false);
-    }
-  };
-
-  const handleOpenFolderPicker = () => {
-    setShowFolderPicker(true);
-    setFolderTrail([{ id: 'root', name: 'My Drive' }]);
-    void loadDriveFolders('root');
-  };
-
-  const handleCreateSubfolder = async () => {
-    const clean = newSubfolderName.trim();
-    const token =
-      saarAuth.getCloudAccessToken?.('google-drive') || saarAuth.getSession()?.accessToken;
-    if (!clean || !token) return;
-    const parent = folderTrail[folderTrail.length - 1];
-    setLoadingFolders(true);
-    try {
-      const res = await fetch('https://www.googleapis.com/drive/v3/files?fields=id,name', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: clean,
-          mimeType: 'application/vnd.google-apps.folder',
-          parents: [parent.id],
-        }),
-      });
-      if (!res.ok) throw new Error(`Could not create subfolder (HTTP ${res.status}).`);
-      const created = (await res.json()) as DriveFolderItem;
-      setNewSubfolderName('');
-      setFolderTrail((prev) => [...prev, created]);
-      await loadDriveFolders(created.id);
-    } catch (err) {
-      setVaultBarMsg(err instanceof Error ? err.message : 'Failed to create subfolder.');
-    } finally {
-      setLoadingFolders(false);
-    }
-  };
-
-  const handleUseCurrentFolder = () => {
-    const current = folderTrail[folderTrail.length - 1];
-    const pathLabel = folderTrail.map((f) => f.name).join(' / ');
-    setVaultFolderName(current.id === 'root' ? 'My Drive' : pathLabel);
-    setVaultFolderId(current.id === 'root' ? undefined : current.id);
-    setShowFolderPicker(false);
-  };
-
-  const handleNewVault = async () => {
-    setVaultBarMsg('');
-    if (!vaultPassphrase.trim() || vaultPassphrase.trim().length < 4) {
-      setVaultBarMsg('Enter a Key Vault passphrase of at least 4 characters.');
-      return;
-    }
-    if (vaultPassphrase.trim() !== vaultConfirmPassphrase.trim()) {
-      setVaultBarMsg('Passphrases do not match.');
-      return;
-    }
-    setVaultBusy(true);
-    try {
-      const cleanFolder = vaultFolderName.trim() || 'YantraVault';
-      const cleanFile = vaultFileName.trim() || 'my-key-vault';
-      saarVault.createNewOwnerVault(vaultPassphrase.trim());
-      await saarVault.saveOwnerVault(vaultProvider, cleanFile, cleanFolder, vaultFolderId);
-      setVaultPassphrase('');
-      setVaultConfirmPassphrase('');
-      setVaultAction('none');
-      setVersionTick((v) => v + 1);
-      onVaultChange?.();
-      setVaultBarMsg(`New Key Vault created & saved → ${vaultProvider} / ${cleanFolder} / ${cleanFile}.yantra-vault`);
-    } catch (err) {
-      setVaultBarMsg(`Error: ${(err as Error).message || 'Failed to create Key Vault.'}`);
-    } finally {
-      setVaultBusy(false);
-    }
-  };
-
-  const handleOpenVault = async () => {
-    setVaultBarMsg('');
-    if (!vaultPassphrase.trim()) {
-      setVaultBarMsg('Enter the Key Vault passphrase.');
-      return;
-    }
-    setVaultBusy(true);
-    try {
-      const cleanFolder = vaultFolderName.trim() || 'YantraVault';
-      const cleanFile = vaultFileName.trim() || 'my-key-vault';
-      await saarVault.unlockOwnerVault(
-        vaultPassphrase.trim(),
-        vaultProvider,
-        undefined,
-        cleanFile,
-        cleanFolder,
-        vaultFolderId
-      );
-      setVaultPassphrase('');
-      setVaultAction('none');
-      setAssignments((saarVault.getStageAssignments?.() as ExtendedAssignments) || {});
-      setVersionTick((v) => v + 1);
-      onVaultChange?.();
-      setVaultBarMsg(`Unlocked Key Vault from ${vaultProvider} / ${cleanFolder}.`);
-    } catch (err) {
-      setVaultBarMsg(
-        `Error: ${(err as Error).message || 'Incorrect passphrase or vault not found in that folder.'}`
-      );
-    } finally {
-      setVaultBusy(false);
-    }
-  };
-
-  const handleAcceptInvite = async () => {
-    setVaultBarMsg('');
-    if (!invitePasscode.trim()) {
-      setVaultBarMsg('Enter the shared invite passcode.');
-      return;
-    }
-    setVaultBusy(true);
-    try {
-      await saarVault.acceptSharedAccessInvite(invitePasscode.trim(), vaultProvider);
-      setInvitePasscode('');
-      setVaultAction('none');
-      setAssignments((saarVault.getStageAssignments?.() as ExtendedAssignments) || {});
-      setVersionTick((v) => v + 1);
-      onVaultChange?.();
-      setVaultBarMsg('Connected via Shared Invite (Read-Only).');
-    } catch (err) {
-      setVaultBarMsg(`Error: ${(err as Error).message || 'Could not open shared invite.'}`);
-    } finally {
-      setVaultBusy(false);
-    }
-  };
-
-  const handleSaveVault = async () => {
-    if (isSharedReadOnly || !isUnlocked) return;
-    setVaultBarMsg('');
-    setVaultBusy(true);
-    try {
-      const cleanFolder = vaultFolderName.trim() || 'YantraVault';
-      const cleanFile = vaultFileName.trim() || 'my-key-vault';
-      await saarVault.saveOwnerVault(vaultProvider, cleanFile, cleanFolder, vaultFolderId);
-      setVaultAction('none');
-      setVersionTick((v) => v + 1);
-      onVaultChange?.();
-      setVaultBarMsg(`Key Vault saved → ${vaultProvider} / ${cleanFolder} / ${cleanFile}.yantra-vault`);
-    } catch (err) {
-      setVaultBarMsg(`Error: ${(err as Error).message || 'Failed to save Key Vault.'}`);
-    } finally {
-      setVaultBusy(false);
-    }
-  };
-
   const handleLinkWorkspacePreferredVault = (vaultId: string) => {
     if (!activeWs) return;
     saarVault.setWorkspaceVaultId(activeWs.id, vaultId || undefined);
@@ -322,7 +118,6 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
     if (!canEditWorkspace) return;
     try {
       saarVault.toggleModelEnabled(modelId, false);
-      // Clean any stage assignment referencing the removed model
       const currentAssign = { ...assignments };
       let changedAssign = false;
       for (const st of Object.keys(currentAssign) as ExtendedStage[]) {
@@ -455,6 +250,34 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
     return saarVault.getEnabledModelsForStage(cap);
   };
 
+  const vaultStatusColor =
+    vaultStatus === 'unlocked'
+      ? 'var(--rag-green)'
+      : vaultStatus === 'locked'
+      ? 'var(--chandan-ochre)'
+      : 'var(--agni-vermilion)';
+
+  const vaultHeadline =
+    vaultStatus === 'unconfigured'
+      ? 'Not configured'
+      : isSharedReadOnly
+      ? 'Shared Invite (Read-Only)'
+      : activeVaultDesc?.name || `${liveVaultCfg.provider} / ${liveVaultCfg.folderName}`;
+
+  const vaultStateBadge =
+    vaultStatus === 'unconfigured'
+      ? 'Set Up Needed'
+      : vaultStatus === 'locked'
+      ? 'Locked'
+      : 'Unlocked';
+
+  const modalButtonLabel =
+    vaultStatus === 'unconfigured'
+      ? 'Set Up Key Vault'
+      : vaultStatus === 'locked'
+      ? 'Unlock / Manage Vault'
+      : 'Manage Vault';
+
   const inputStyle: React.CSSProperties = {
     padding: '7px 9px',
     borderRadius: '6px',
@@ -469,7 +292,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
 
   return (
     <div style={{ display: 'grid', gap: '1rem' }}>
-      {/* Independent Workspace & Ecosystem Key Vault Bar */}
+      {/* Workspace & Ecosystem Key Vault Status Bar — All Vault Actions Route to Key Vault Modal */}
       <div
         style={{
           display: 'grid',
@@ -507,69 +330,39 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                   width: 8,
                   height: 8,
                   borderRadius: '50%',
-                  background: isUnlocked ? 'var(--rag-green)' : 'var(--agni-vermilion)',
+                  background: vaultStatusColor,
                 }}
               />
               <strong style={{ fontSize: '15px', color: 'var(--ink)' }}>
-                Ecosystem Key Vault:{' '}
-                {isSharedReadOnly
-                  ? 'Shared Invite (Read-Only)'
-                  : `${liveVaultCfg.provider} / ${liveVaultCfg.folderName}`}
+                Ecosystem Key Vault: {vaultHeadline}
               </strong>
               <span style={{ fontSize: '13px', color: 'var(--ink-muted)' }}>
-                ({isUnlocked ? 'Unlocked' : 'Locked'})
+                ({vaultStateBadge})
               </span>
             </div>
           </div>
 
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            {!isSharedReadOnly && (
-              <>
-                <button
-                  type="button"
-                  className="saar-btn saar-btn-sm"
-                  onClick={() => setVaultAction(vaultAction === 'open' ? 'none' : 'open')}
-                >
-                  Open Vault
-                </button>
-                <button
-                  type="button"
-                  className="saar-btn saar-btn-sm"
-                  onClick={() => setVaultAction(vaultAction === 'new' ? 'none' : 'new')}
-                >
-                  New Vault
-                </button>
-                <button
-                  type="button"
-                  className="saar-btn saar-btn-sm"
-                  onClick={() => setVaultAction(vaultAction === 'invite' ? 'none' : 'invite')}
-                >
-                  Shared Invite
-                </button>
-                {isUnlocked && (
-                  <>
-                    <button
-                      type="button"
-                      className="saar-btn saar-btn-terracotta saar-btn-sm"
-                      onClick={() => setVaultAction(vaultAction === 'save' ? 'none' : 'save')}
-                    >
-                      Save Vault
-                    </button>
-                    <button
-                      type="button"
-                      className="saar-btn saar-btn-sm"
-                      onClick={() => {
-                        saarVault.lockVault();
-                        setVersionTick((v) => v + 1);
-                        onVaultChange?.();
-                        setVaultBarMsg('Key Vault locked.');
-                      }}
-                    >
-                      Lock
-                    </button>
-                  </>
-                )}
-              </>
+            {onOpenUnlockModal && (
+              <button
+                type="button"
+                className={
+                  vaultStatus === 'unlocked'
+                    ? 'saar-btn saar-btn-sm'
+                    : 'saar-btn saar-btn-terracotta saar-btn-sm'
+                }
+                onClick={() =>
+                  onOpenUnlockModal(
+                    vaultStatus === 'unconfigured'
+                      ? 'Create a new Ecosystem Key Vault or scan your cloud drive for an existing vault.'
+                      : vaultStatus === 'locked'
+                      ? 'Unlock, switch, unlink, or delete your Ecosystem Key Vault.'
+                      : 'Manage, lock, move, unlink, or delete your Ecosystem Key Vault.'
+                  )
+                }
+              >
+                {modalButtonLabel}
+              </button>
             )}
             {onSwitchWorkspace && (
               <button type="button" className="saar-btn saar-btn-sm" onClick={onSwitchWorkspace}>
@@ -602,241 +395,6 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                 </option>
               ))}
             </select>
-          </div>
-        )}
-
-        {/* Independent Key Vault Drawer (New / Open / Invite / Save Location) */}
-        {vaultAction !== 'none' && (
-          <div
-            style={{
-              padding: '12px',
-              borderRadius: '8px',
-              border: '1px solid var(--kesari-saffron)',
-              background: 'var(--chassis-bg)',
-              display: 'grid',
-              gap: '8px',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-              <strong style={{ fontSize: '14.5px' }}>
-                {vaultAction === 'new'
-                  ? 'Create New Ecosystem Key Vault'
-                  : vaultAction === 'open'
-                  ? 'Open Existing Key Vault'
-                  : vaultAction === 'invite'
-                  ? 'Open Shared Key Vault Invite (Read-Only)'
-                  : 'Save Key Vault Location'}
-              </strong>
-              {vaultAction !== 'invite' && (
-                <span style={{ fontSize: '12px', color: 'var(--ink-muted)' }}>
-                  Reusable across Saar, Shvaas, Sutramandal &amp; Medhava
-                </span>
-              )}
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px' }}>
-              <select
-                value={vaultProvider}
-                onChange={(e) => {
-                  setVaultProvider(e.target.value as StorageProvider);
-                  setVaultFolderId(undefined);
-                }}
-                style={inputStyle}
-              >
-                {STORAGE_TARGETS.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
-
-              {vaultAction !== 'invite' && vaultProvider !== 'local' && (
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  <input
-                    type="text"
-                    value={vaultFolderName}
-                    onChange={(e) => {
-                      setVaultFolderName(e.target.value);
-                      setVaultFolderId(undefined);
-                    }}
-                    placeholder="Vault folder (e.g. YantraVault)"
-                    style={inputStyle}
-                  />
-                  {vaultProvider === 'google-drive' && (
-                    <button
-                      type="button"
-                      className="saar-btn saar-btn-sm"
-                      onClick={handleOpenFolderPicker}
-                    >
-                      Browse…
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {vaultAction !== 'invite' && (
-                <input
-                  type="text"
-                  value={vaultFileName}
-                  onChange={(e) => setVaultFileName(e.target.value)}
-                  placeholder="Vault file name"
-                  style={inputStyle}
-                />
-              )}
-            </div>
-
-            {showFolderPicker && vaultProvider === 'google-drive' && vaultAction !== 'invite' && (
-              <div
-                style={{
-                  padding: '10px',
-                  borderRadius: '6px',
-                  border: '1px solid var(--deck-border)',
-                  background: 'var(--paper-bg)',
-                  display: 'grid',
-                  gap: '6px',
-                }}
-              >
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', fontSize: '12.5px' }}>
-                  {folderTrail.map((f, idx) => (
-                    <React.Fragment key={f.id}>
-                      {idx > 0 && <span>/</span>}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next = folderTrail.slice(0, idx + 1);
-                          setFolderTrail(next);
-                          void loadDriveFolders(next[next.length - 1].id);
-                        }}
-                        style={{
-                          border: 'none',
-                          background: 'transparent',
-                          padding: 0,
-                          cursor: 'pointer',
-                          textDecoration: 'underline',
-                          fontWeight: idx === folderTrail.length - 1 ? 700 : 400,
-                        }}
-                      >
-                        {f.name}
-                      </button>
-                    </React.Fragment>
-                  ))}
-                </div>
-                <div style={{ maxHeight: 120, overflowY: 'auto', display: 'grid', gap: '4px' }}>
-                  {loadingFolders ? (
-                    <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)' }}>Loading folders...</span>
-                  ) : driveFolders.length === 0 ? (
-                    <span style={{ fontSize: '12.5px', color: 'var(--ink-muted)' }}>No subfolders here.</span>
-                  ) : (
-                    driveFolders.map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        className="saar-btn saar-btn-sm"
-                        style={{ textAlign: 'left' }}
-                        onClick={() => {
-                          setFolderTrail((prev) => [...prev, f]);
-                          void loadDriveFolders(f.id);
-                        }}
-                      >
-                        📁 {f.name}
-                      </button>
-                    ))
-                  )}
-                </div>
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  <input
-                    type="text"
-                    value={newSubfolderName}
-                    onChange={(e) => setNewSubfolderName(e.target.value)}
-                    placeholder="New subfolder name"
-                    style={inputStyle}
-                  />
-                  <button
-                    type="button"
-                    className="saar-btn saar-btn-sm"
-                    disabled={loadingFolders || !newSubfolderName.trim()}
-                    onClick={() => void handleCreateSubfolder()}
-                  >
-                    + Create
-                  </button>
-                  <button
-                    type="button"
-                    className="saar-btn saar-btn-terracotta saar-btn-sm"
-                    onClick={handleUseCurrentFolder}
-                  >
-                    Use Folder
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {(vaultAction === 'new' || vaultAction === 'open') && (
-              <div style={{ display: 'grid', gap: '6px' }}>
-                <input
-                  type="password"
-                  value={vaultPassphrase}
-                  onChange={(e) => setVaultPassphrase(e.target.value)}
-                  placeholder="Key Vault passphrase"
-                  style={inputStyle}
-                />
-                {vaultAction === 'new' && (
-                  <input
-                    type="password"
-                    value={vaultConfirmPassphrase}
-                    onChange={(e) => setVaultConfirmPassphrase(e.target.value)}
-                    placeholder="Confirm Key Vault passphrase"
-                    style={inputStyle}
-                  />
-                )}
-              </div>
-            )}
-
-            {vaultAction === 'invite' && (
-              <input
-                type="password"
-                value={invitePasscode}
-                onChange={(e) => setInvitePasscode(e.target.value)}
-                placeholder="One-time shared invite passcode"
-                style={inputStyle}
-              />
-            )}
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-              <button
-                type="button"
-                className="saar-btn saar-btn-sm"
-                onClick={() => {
-                  setVaultAction('none');
-                  setShowFolderPicker(false);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="saar-btn saar-btn-terracotta saar-btn-sm"
-                disabled={vaultBusy}
-                onClick={() =>
-                  void (vaultAction === 'new'
-                    ? handleNewVault()
-                    : vaultAction === 'open'
-                    ? handleOpenVault()
-                    : vaultAction === 'invite'
-                    ? handleAcceptInvite()
-                    : handleSaveVault())
-                }
-              >
-                {vaultBusy
-                  ? 'Working...'
-                  : vaultAction === 'new'
-                  ? 'Create & Save Vault'
-                  : vaultAction === 'open'
-                  ? 'Open & Unlock'
-                  : vaultAction === 'invite'
-                  ? 'Open Shared Invite'
-                  : 'Save Vault Here'}
-              </button>
-            </div>
           </div>
         )}
 
@@ -950,6 +508,8 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                       >
                         {isLocal
                           ? '● LOCAL'
+                          : vaultStatus === 'unconfigured'
+                          ? '○ NO VAULT'
                           : !isUnlocked
                           ? '🔒 VAULT LOCKED'
                           : hasKey
@@ -1018,11 +578,12 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
         </section>
       )}
 
-      {/* Tab 2: Selected Models & API Keys (Ecosystem Key Vault) */}
+      {/* Tab 2: Selected Models & API Keys (Routes Vault Operations Back to Key Modal) */}
       {activeConsoleTab === 'keys' && (
         <VaultPanel
           auth={saarAuth}
           vaultManager={saarVault}
+          onOpenKeyVaultModal={onOpenUnlockModal}
           onVaultStateChange={() => {
             setAssignments((saarVault.getStageAssignments?.() as ExtendedAssignments) || {});
             setVersionTick((v) => v + 1);
@@ -1080,18 +641,26 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
                 fontSize: '13.5px',
               }}
             >
-              <span>Unlock your Ecosystem Key Vault to view and verify cloud models for each stage.</span>
-              <button
-                type="button"
-                className="saar-btn saar-btn-terracotta saar-btn-sm"
-                onClick={() =>
-                  onOpenUnlockModal
-                    ? onOpenUnlockModal('Unlock your Key Vault to map keyed cloud models to Saar stages.')
-                    : setActiveConsoleTab('keys')
-                }
-              >
-                Unlock Vault
-              </button>
+              <span>
+                {vaultStatus === 'unconfigured'
+                  ? 'Set up your Ecosystem Key Vault to add API keys and map cloud models.'
+                  : 'Unlock your Ecosystem Key Vault to view and verify cloud models for each stage.'}
+              </span>
+              {onOpenUnlockModal && (
+                <button
+                  type="button"
+                  className="saar-btn saar-btn-terracotta saar-btn-sm"
+                  onClick={() =>
+                    onOpenUnlockModal(
+                      vaultStatus === 'unconfigured'
+                        ? 'Create or open your Ecosystem Key Vault to configure cloud stages.'
+                        : 'Unlock your Key Vault to map keyed cloud models to Saar stages.'
+                    )
+                  }
+                >
+                  {vaultStatus === 'unconfigured' ? 'Set Up Vault' : 'Unlock Vault'}
+                </button>
+              )}
             </div>
           )}
 
