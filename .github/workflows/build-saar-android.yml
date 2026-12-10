@@ -34,6 +34,11 @@ jobs:
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
           npm install --ignore-scripts
+          CAP_MAJOR=$(node -p "(require('./package.json').dependencies['@capacitor/core'] || '7').replace(/[^0-9]/g,'')[0] || '7'")
+          if ! node -e "require.resolve('@capacitor/browser')" 2>/dev/null; then
+            echo "Installing @capacitor/browser@^${CAP_MAJOR}.0.0 for Chrome Custom Tab OAuth..."
+            npm install "@capacitor/browser@^${CAP_MAJOR}.0.0" --no-save --ignore-scripts
+          fi
           rm -rf node_modules/@project-yantra/yantra-sdk
           git clone --depth 1 https://github.com/Project-Yantra/yantra-sdk.git node_modules/@project-yantra/yantra-sdk
           git -C node_modules/@project-yantra/yantra-sdk log -1 --oneline
@@ -68,6 +73,13 @@ jobs:
             echo "Verified: @capacitor/app (AppPlugin) registered in capacitor.plugins.json"
           else
             echo "ERROR: @capacitor/app (AppPlugin) missing from capacitor.plugins.json"
+            cat android/app/src/main/assets/capacitor.plugins.json || true
+            exit 1
+          fi
+          if grep -q "BrowserPlugin" android/app/src/main/assets/capacitor.plugins.json; then
+            echo "Verified: @capacitor/browser (BrowserPlugin) registered in capacitor.plugins.json"
+          else
+            echo "ERROR: @capacitor/browser (BrowserPlugin) missing from capacitor.plugins.json"
             cat android/app/src/main/assets/capacitor.plugins.json || true
             exit 1
           fi
