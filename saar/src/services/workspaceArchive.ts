@@ -21,14 +21,26 @@ export function getActiveArchiveLabel(): string {
   return `${ctx.ws.name} (${ctx.loc.provider} / ${ctx.loc.folderName})`;
 }
 
+function getLeafFolderName(folderName?: string): string | undefined {
+  if (!folderName) return undefined;
+  const leaf = folderName
+    .split('/')
+    .map((p) => p.trim())
+    .filter((p) => p && p.toLowerCase() !== 'my drive')
+    .pop();
+  return leaf || undefined;
+}
+
 async function discoverGoogleDriveAudioFiles(folderId?: string, folderName?: string): Promise<AudioRecordItem[]> {
-  const token = yantraAuth.getSession()?.accessToken;
+  const token =
+    yantraAuth.getCloudAccessToken?.('google-drive') || yantraAuth.getSession()?.accessToken;
   if (!token) return [];
   try {
     let targetFolderId = folderId;
-    if (!targetFolderId && folderName) {
+    const leafName = getLeafFolderName(folderName);
+    if (!targetFolderId && leafName) {
       const fq = encodeURIComponent(
-        `trashed = false and mimeType = 'application/vnd.google-apps.folder' and name = '${folderName.replace(/'/g, "\\'")}'`
+        `trashed = false and mimeType = 'application/vnd.google-apps.folder' and name = '${leafName.replace(/'/g, "\\'")}'`
       );
       const fres = await fetch(
         `https://www.googleapis.com/drive/v3/files?q=${fq}&fields=files(id)&pageSize=1`,
@@ -68,9 +80,9 @@ async function discoverGoogleDriveAudioFiles(folderId?: string, folderName?: str
 }
 
 /**
- * Loads the Workspace Archive manifest (tapes metadata + Shruti/Smaran/Mannan/PDFs)
+ * Loads the plaintext Workspace Archive manifest (tapes metadata + Shruti/Smaran/Mannan/PDFs)
  * from the active Workspace's BYOD folder (Google Drive / OneDrive).
- * Falls back to discovering audio files in Google Drive if no manifest exists yet.
+ * No passphrase is required because API keys live separately in the encrypted Ecosystem Key Vault.
  */
 export async function loadWorkspaceArchiveFromCloud(): Promise<SaarVaultState | null> {
   const ctx = getActiveWorkspaceLocation();
@@ -85,7 +97,7 @@ export async function loadWorkspaceArchiveFromCloud(): Promise<SaarVaultState | 
       folderName: ctx.loc.folderName,
       acceptFormats: ['json'],
       suggestedFileName: ARCHIVE_MANIFEST_NAME,
-    } as Parameters<ByodStorage['openVaultOrFile']>[0]);
+    });
 
     if (picked.contentText) {
       const parsed = JSON.parse(picked.contentText) as Partial<SaarVaultState>;
@@ -115,7 +127,7 @@ export async function loadWorkspaceArchiveFromCloud(): Promise<SaarVaultState | 
 }
 
 /**
- * Saves the full Workspace Archive manifest to the active Workspace's BYOD folder.
+ * Saves the plaintext Workspace Archive manifest to the active Workspace's BYOD folder.
  */
 export async function saveWorkspaceArchiveToCloud(state: SaarVaultState): Promise<void> {
   const ctx = getActiveWorkspaceLocation();
@@ -127,7 +139,7 @@ export async function saveWorkspaceArchiveToCloud(state: SaarVaultState): Promis
     folderId: ctx.loc.folderId,
     folderName: ctx.loc.folderName,
     suggestedFileName: ARCHIVE_MANIFEST_NAME,
-  } as Parameters<ByodStorage['saveVaultOrFile']>[2]);
+  });
 }
 
 /**
@@ -150,7 +162,7 @@ export async function uploadAudioToWorkspaceArchive(
     folderId: ctx.loc.folderId,
     folderName: ctx.loc.folderName,
     suggestedFileName: `tape-${audioId}`,
-  } as Parameters<ByodStorage['saveVaultOrFile']>[2]);
+  });
 
   return { fileId: saved.fileId, shareUrl: saved.shareUrl };
 }
