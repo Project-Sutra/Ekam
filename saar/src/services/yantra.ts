@@ -50,18 +50,18 @@ export function saveStorageLocation(loc: StorageLocation): void {
 }
 
 /**
- * Returns models assigned by the user for a Saar stage.
- * If none are explicitly assigned yet, falls back to all registered models.
+ * Returns ONLY runnable models for a Saar stage: strict intersection of
+ * (Selected in this Workspace) ∩ (Has saved API key in unlocked Key Vault, or Local).
+ * Never falls back to unkeyed or unselected catalog models.
  */
 export function getModelsForSaarStage(stageId: SaarStageId): RegistryModel[] {
-  const assigned = yantraRegistry.getFunctionModels(SAAR_APP_ID, stageId);
-  return assigned.length > 0 ? assigned : yantraRegistry.listAllModels();
+  return yantraRegistry.getFunctionModels(SAAR_APP_ID, stageId);
 }
 
 export function getSaarProviderKeys(): { sarvamApiKey: string; googleApiKey: string } {
   return {
     sarvamApiKey: yantraRegistry.getProviderKey('sarvam'),
-    googleApiKey: yantraRegistry.getProviderKey('gemini'),
+    googleApiKey: yantraRegistry.getProviderKey('google') || yantraRegistry.getProviderKey('gemini'),
   };
 }
 
@@ -72,6 +72,10 @@ export async function runSaarTranscribe(
   languageCode?: string,
   signal?: AbortSignal
 ): Promise<string> {
+  const check = yantraRegistry.isModelRunnable(modelCatalogId);
+  if (!check.ok) {
+    throw new Error(check.message || `Model "${modelCatalogId}" is not runnable.`);
+  }
   return yantraModelApi.transcribe({ modelCatalogId, audioBlob, fileName, languageCode, signal });
 }
 
@@ -81,6 +85,10 @@ export async function runSaarGenerate(
   userPrompt: string,
   signal?: AbortSignal
 ): Promise<string> {
+  const check = yantraRegistry.isModelRunnable(modelCatalogId);
+  if (!check.ok) {
+    throw new Error(check.message || `Model "${modelCatalogId}" is not runnable.`);
+  }
   return yantraModelApi.generate({ modelCatalogId, systemPrompt, userPrompt, signal });
 }
 
@@ -93,7 +101,11 @@ export async function translateSaarText(
   const candidates = getModelsForSaarStage('04_translation');
   const modelId = preferredModelId || candidates[0]?.id || '';
   if (!modelId) {
-    throw new Error('No translation model available in your Yantra catalog.');
+    throw new Error('No keyed translation model is selected. Open Keys to select a model and add its API key.');
+  }
+  const check = yantraRegistry.isModelRunnable(modelId);
+  if (!check.ok) {
+    throw new Error(check.message || `Translation model "${modelId}" is not runnable.`);
   }
   return yantraModelApi.translate({ modelCatalogId: modelId, text, targetLanguage, signal });
 }
