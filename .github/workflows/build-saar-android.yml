@@ -34,10 +34,10 @@ jobs:
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "https://github.com/Project-Yantra/"
           git config --global url."https://x-access-token:${{ secrets.YANTRA_SDK_TOKEN }}@github.com/Project-Yantra/".insteadOf "ssh://git@github.com/Project-Yantra/"
           npm install --ignore-scripts
-          CAP_MAJOR=$(node -p "(require('./package.json').dependencies['@capacitor/core'] || '7').replace(/[^0-9]/g,'')[0] || '7'")
-          if ! node -e "require.resolve('@capacitor/browser')" 2>/dev/null; then
-            echo "Installing @capacitor/browser@^${CAP_MAJOR}.0.0 for Chrome Custom Tab OAuth..."
-            npm install "@capacitor/browser@^${CAP_MAJOR}.0.0" --no-save --ignore-scripts
+          CAP_MAJOR=$(node -p "const p=require('./package.json'); const v=(p.dependencies && p.dependencies['@capacitor/core']) || (p.devDependencies && p.devDependencies['@capacitor/core']) || '7'; const m=String(v).match(/\d+/); m ? m[0] : '7'")
+          if ! node -e "const p=require('./package.json'); process.exit(((p.dependencies && p.dependencies['@capacitor/browser']) || (p.devDependencies && p.devDependencies['@capacitor/browser'])) ? 0 : 1)"; then
+            echo "Installing @capacitor/browser@^${CAP_MAJOR}.0.0 into package.json for Chrome Custom Tab OAuth..."
+            npm install "@capacitor/browser@^${CAP_MAJOR}.0.0" --save --ignore-scripts
           fi
           rm -rf node_modules/@project-yantra/yantra-sdk
           git clone --depth 1 https://github.com/Project-Yantra/yantra-sdk.git node_modules/@project-yantra/yantra-sdk
