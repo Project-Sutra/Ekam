@@ -332,7 +332,8 @@ export const SaarApp: React.FC = () => {
     setStatusNote('STOPPING BRAINSTORM...');
   }
 
-  const isVaultUnlocked = yantraRegistry.isVaultUnlocked();
+  const vaultStatus = yantraRegistry.getKeyVaultStatus();
+  const isVaultUnlocked = vaultStatus === 'unlocked';
   const isSharedReadOnly = isVaultUnlocked && yantraRegistry.getRole() !== 'owner';
   const canPickStageModel = !isSharedReadOnly;
 
@@ -1506,8 +1507,14 @@ export const SaarApp: React.FC = () => {
   );
   const kshanLinkState = kshanManifest?.linkState || 'disconnected';
 
-  const vaultProviderLabel = (activeShrutiModel?.label || (isVaultUnlocked ? 'NO KEYED MODEL' : 'VAULT LOCKED')).toUpperCase();
-  const manthanProviderLabel = (activeMannanModel?.label || (isVaultUnlocked ? 'NO KEYED MODEL' : 'VAULT LOCKED')).toUpperCase();
+  const vaultProviderLabel = (
+    activeShrutiModel?.label ||
+    (vaultStatus === 'unconfigured' ? 'NO KEY VAULT' : isVaultUnlocked ? 'NO KEYED MODEL' : 'VAULT LOCKED')
+  ).toUpperCase();
+  const manthanProviderLabel = (
+    activeMannanModel?.label ||
+    (vaultStatus === 'unconfigured' ? 'NO KEY VAULT' : isVaultUnlocked ? 'NO KEYED MODEL' : 'VAULT LOCKED')
+  ).toUpperCase();
 
   const authProfile = yantraAuth.getSession() as AuthUserProfile | null;
   const activeWorkspace = yantraRegistry.getActiveWorkspace();
@@ -1997,16 +2004,22 @@ export const SaarApp: React.FC = () => {
           }}
         >
           <span>
-            Key Vault is locked — browse tapes &amp; Folios freely, or unlock your Ecosystem Key Vault to run AI stages.
+            {vaultStatus === 'unconfigured'
+              ? 'No Ecosystem Key Vault configured yet — browse tapes & Folios freely, or set up your Key Vault to run AI stages.'
+              : 'Key Vault is locked — browse tapes & Folios freely, or unlock your Ecosystem Key Vault to run AI stages.'}
           </span>
           <button
             type="button"
             className="saar-btn saar-btn-terracotta saar-btn-sm"
             onClick={() =>
-              openKeyVaultUnlockPrompt('Unlock your Ecosystem Key Vault to enable cloud AI models.')
+              openKeyVaultUnlockPrompt(
+                vaultStatus === 'unconfigured'
+                  ? 'Create a new Ecosystem Key Vault or scan your cloud drive for an existing vault.'
+                  : 'Unlock your Ecosystem Key Vault to enable cloud AI models.'
+              )
             }
           >
-            Unlock Key Vault
+            {vaultStatus === 'unconfigured' ? 'Set Up Key Vault' : 'Unlock Key Vault'}
           </button>
         </div>
       )}
@@ -2238,7 +2251,7 @@ export const SaarApp: React.FC = () => {
                   >
                     {shrutiModels.length === 0 ? (
                       <option value="">
-                        {isVaultUnlocked ? 'No keyed Shruti model' : 'Unlock Key Vault'}
+                        {vaultStatus === 'unconfigured' ? 'Set up Key Vault' : isVaultUnlocked ? 'No keyed Shruti model' : 'Unlock Key Vault'}
                       </option>
                     ) : (
                       shrutiModels.map((m) => (
@@ -2263,7 +2276,7 @@ export const SaarApp: React.FC = () => {
                     >
                       {smaranModels.length === 0 ? (
                         <option value="">
-                          {isVaultUnlocked ? 'No keyed Smaran model' : 'Unlock Key Vault'}
+                          {vaultStatus === 'unconfigured' ? 'Set up Key Vault' : isVaultUnlocked ? 'No keyed Smaran model' : 'Unlock Key Vault'}
                         </option>
                       ) : (
                         smaranModels.map((m) => (
@@ -2289,7 +2302,7 @@ export const SaarApp: React.FC = () => {
                     >
                       {mannanModels.length === 0 ? (
                         <option value="">
-                          {isVaultUnlocked ? 'No keyed Mannan model' : 'Unlock Key Vault'}
+                          {vaultStatus === 'unconfigured' ? 'Set up Key Vault' : isVaultUnlocked ? 'No keyed Mannan model' : 'Unlock Key Vault'}
                         </option>
                       ) : (
                         mannanModels.map((m) => (
@@ -2570,7 +2583,7 @@ export const SaarApp: React.FC = () => {
                   >
                     {mannanModels.length === 0 ? (
                       <option value="">
-                        {isVaultUnlocked ? 'No keyed Mannan model' : 'Unlock Key Vault'}
+                        {vaultStatus === 'unconfigured' ? 'Set up Key Vault' : isVaultUnlocked ? 'No keyed Mannan model' : 'Unlock Key Vault'}
                       </option>
                     ) : (
                       mannanModels.map((m) => (
@@ -3071,6 +3084,9 @@ export const SaarApp: React.FC = () => {
           setVaultModalReason('');
           syncModelsFromVault();
           setStatusNote('KEY VAULT UNLOCKED — Ready to run AI stages.');
+        }}
+        onVaultStateChange={() => {
+          syncModelsFromVault();
         }}
         onClose={() => {
           setIsVaultModalOpen(false);
