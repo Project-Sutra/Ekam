@@ -7,6 +7,22 @@ const ARCHIVE_MANIFEST_NAME = 'saar-workspace-archive';
 
 const archiveStorage = new ByodStorage(yantraAuth);
 
+function isExcludedVaultOrInviteFile(name?: string): boolean {
+  if (!name) return false;
+  const lower = name.trim().toLowerCase();
+  return (
+    lower.endsWith('.yantra-vault') ||
+    lower.endsWith('.yantra-invite') ||
+    lower.includes('.yantra-vault.') ||
+    lower.includes('.yantra-invite.')
+  );
+}
+
+function sanitizeAudioItems(items?: AudioRecordItem[]): AudioRecordItem[] {
+  if (!Array.isArray(items)) return [];
+  return items.filter((item) => !isExcludedVaultOrInviteFile(item?.title));
+}
+
 function getActiveWorkspaceLocation() {
   const ws = yantraRegistry.getActiveWorkspace?.();
   if (!ws) return null;
@@ -54,7 +70,7 @@ async function discoverGoogleDriveAudioFiles(folderId?: string, folderName?: str
     if (!targetFolderId) return [];
 
     const q = encodeURIComponent(
-      `trashed = false and '${targetFolderId}' in parents and (mimeType contains 'audio/' or name contains '.wav' or name contains '.m4a' or name contains '.webm' or name contains '.mp3')`
+      `trashed = false and '${targetFolderId}' in parents and not name contains '.yantra-vault' and not name contains '.yantra-invite' and (mimeType contains 'audio/' or name contains '.wav' or name contains '.m4a' or name contains '.webm' or name contains '.mp3')`
     );
     const res = await fetch(
       `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime desc&fields=files(id,name,mimeType,size,modifiedTime)&pageSize=50`,
@@ -64,16 +80,18 @@ async function discoverGoogleDriveAudioFiles(folderId?: string, folderName?: str
     const data = (await res.json()) as {
       files?: Array<{ id: string; name: string; mimeType?: string; size?: string; modifiedTime?: string }>;
     };
-    return (data.files || []).map((f) => ({
-      id: `gdrive_${f.id}`,
-      title: f.name,
-      posture: 'swayam',
-      sourceKind: 'upload',
-      mimeType: f.mimeType || 'audio/wav',
-      sizeBytes: Number(f.size || 0),
-      storagePath: '',
-      createdAtIso: f.modifiedTime || new Date().toISOString(),
-    })) as unknown as AudioRecordItem[];
+    return (data.files || [])
+      .filter((f) => !isExcludedVaultOrInviteFile(f.name))
+      .map((f) => ({
+        id: `gdrive_${f.id}`,
+        title: f.name,
+        posture: 'swayam',
+        sourceKind: 'upload',
+        mimeType: f.mimeType || 'audio/wav',
+        sizeBytes: Number(f.size || 0),
+        storagePath: '',
+        createdAtIso: f.modifiedTime || new Date().toISOString(),
+      })) as unknown as AudioRecordItem[];
   } catch {
     return [];
   }
@@ -102,7 +120,7 @@ export async function loadWorkspaceArchiveFromCloud(): Promise<SaarVaultState | 
     if (picked.contentText) {
       const parsed = JSON.parse(picked.contentText) as Partial<SaarVaultState>;
       manifestState = {
-        audios: Array.isArray(parsed.audios) ? parsed.audios : [],
+        audios: sanitizeAudioItems(parsed.audios),
         shrutis: Array.isArray(parsed.shrutis) ? parsed.shrutis : [],
         smarans: Array.isArray(parsed.smarans) ? parsed.smarans : [],
         mannans: Array.isArray(parsed.mannans) ? parsed.mannans : [],
@@ -119,7 +137,7 @@ export async function loadWorkspaceArchiveFromCloud(): Promise<SaarVaultState | 
       const base = manifestState || { ...EMPTY_VAULT_STATE };
       const existingTitles = new Set(base.audios.map((a) => a.title));
       const newOnes = discovered.filter((d) => !existingTitles.has(d.title));
-      return { ...base, audios: [...base.audios, ...newOnes] };
+      return { ...base, audios: sanitizeAudioItems([...base.audios, ...newOnes]) };
     }
   }
 
@@ -133,7 +151,12 @@ export async function saveWorkspaceArchiveToCloud(state: SaarVaultState): Promis
   const ctx = getActiveWorkspaceLocation();
   if (!ctx || ctx.loc.provider === 'local') return;
 
-  await archiveStorage.saveVaultOrFile(JSON.stringify(state, null, 2), 'json', {
+  const cleanState: SaarVaultState = {
+    ...state,
+    audios: sanitizeAudioItems(state.audios),
+  };
+
+  await archiveStorage.saveVaultOrFile(JSON.stringify(cleanState, null, 2), 'json', {
     purpose: 'content',
     preferredProvider: ctx.loc.provider,
     folderId: ctx.loc.folderId,
@@ -175,7 +198,9 @@ export function mergeArchiveStates(
   cloud: SaarVaultState | null,
   local: SaarVaultState
 ): SaarVaultState {
-  if (!cloud) return local || EMPTY_VAULT_STATE;
+  if (!cloud) {
+    return local ? { ...local, audios: sanitizeAudioItems(local.audios) } : EMPTY_VAULT_STATE;
+  }
   const mergeById = <T extends { id: string }>(primary: T[], secondary: T[]): T[] => {
     const map = new Map<string, T>();
     for (const item of secondary) map.set(item.id, item);
@@ -183,7 +208,7 @@ export function mergeArchiveStates(
     return Array.from(map.values());
   };
   return {
-    audios: mergeById(cloud.audios, local.audios),
+    audios: sanitizeAudioItems(mergeById(cloud.audios, local.audios)),
     shrutis: mergeById(cloud.shrutis, local.shrutis),
     smarans: mergeById(cloud.smarans, local.smarans),
     mannans: mergeById(cloud.mannans, local.mannans),
