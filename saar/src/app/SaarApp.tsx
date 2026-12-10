@@ -2,7 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import './saarTheme.css';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
-import { AuthGatePanel, WorkspaceGatePanel, YantraModelAPI } from '@project-yantra/yantra-sdk';
+import {
+  AuthGatePanel,
+  KeyVaultUnlockModal,
+  WorkspaceGatePanel,
+  YantraModelAPI
+} from '@project-yantra/yantra-sdk';
 import { exportArtifactFormatted, ExportFormat } from '../common/exportFormats';
 import {
   clearVaultState,
@@ -166,17 +171,28 @@ function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> 
 
 export const SaarApp: React.FC = () => {
   const formFactor = useFormFactor();
+  // Workspaces no longer require Key Vault unlock to enter Saar
   const [entryGate, setEntryGate] = useState<EntryGate>(() => {
     if (!yantraAuth.isUnlocked()) return 'auth';
     if (yantraAuth.getSession()?.provider === 'local') return 'app';
-    return yantraRegistry.isVaultUnlocked() ? 'app' : 'workspace';
+    return yantraRegistry.getActiveWorkspace() ? 'app' : 'workspace';
   });
+
+  // On-demand Ecosystem Key Vault unlock modal (preserves Saar UI & state)
+  const [isVaultModalOpen, setIsVaultModalOpen] = useState<boolean>(false);
+  const [vaultModalReason, setVaultModalReason] = useState<string>('');
 
   // Wire Capacitor 7 App plugin deep-link listener (warm resume + cold start) and auth-updated event
   useEffect(() => {
     const syncGateFromAuth = () => {
       if (yantraAuth.isUnlocked()) {
-        setEntryGate((prev) => (prev === 'auth' ? 'workspace' : prev));
+        setEntryGate((prev) =>
+          prev === 'auth'
+            ? yantraRegistry.getActiveWorkspace()
+              ? 'app'
+              : 'workspace'
+            : prev
+        );
       }
     };
 
@@ -187,7 +203,13 @@ export const SaarApp: React.FC = () => {
       const handleIncomingUrl = (url?: string) => {
         if (!url) return;
         if (yantraAuth.handleOAuthCallbackUrl(url)) {
-          setEntryGate((prev) => (prev === 'auth' ? 'workspace' : prev));
+          setEntryGate((prev) =>
+            prev === 'auth'
+              ? yantraRegistry.getActiveWorkspace()
+                ? 'app'
+                : 'workspace'
+              : prev
+          );
         }
       };
 
@@ -283,6 +305,12 @@ export const SaarApp: React.FC = () => {
     };
   }, []);
 
+  function openKeyVaultUnlockPrompt(reason: string) {
+    setVaultModalReason(reason);
+    setIsVaultModalOpen(true);
+    setStatusNote('KEY VAULT LOCKED — Unlock your Ecosystem Key Vault to continue.');
+  }
+
   function handleAbortProcessing() {
     if (!processAbortRef.current) return;
     processAbortRef.current.abort();
@@ -304,22 +332,25 @@ export const SaarApp: React.FC = () => {
     setStatusNote('STOPPING BRAINSTORM...');
   }
 
-  const isVaultOwner = yantraRegistry.getRole() === 'owner';
+  const isVaultUnlocked = yantraRegistry.isVaultUnlocked();
+  const isSharedReadOnly = isVaultUnlocked && yantraRegistry.getRole() !== 'owner';
+  const canPickStageModel = !isSharedReadOnly;
 
+  // Strict Selected ∩ Keyed models per stage
   const shrutiModels = getModelsForSaarStage('01_shruti');
   const smaranModels = getModelsForSaarStage('02_smaran');
   const mannanModels = getModelsForSaarStage('03_mannan');
 
   const activeShrutiModelId =
-    isVaultOwner && shrutiModels.some((m) => m.id === shrutiModelId)
+    canPickStageModel && shrutiModels.some((m) => m.id === shrutiModelId)
       ? shrutiModelId
       : shrutiModels[0]?.id || '';
   const activeSmaranModelId =
-    isVaultOwner && smaranModels.some((m) => m.id === smaranModelId)
+    canPickStageModel && smaranModels.some((m) => m.id === smaranModelId)
       ? smaranModelId
       : smaranModels[0]?.id || '';
   const activeMannanModelId =
-    isVaultOwner && mannanModels.some((m) => m.id === mannanModelId)
+    canPickStageModel && mannanModels.some((m) => m.id === mannanModelId)
       ? mannanModelId
       : mannanModels[0]?.id || '';
 
@@ -336,7 +367,8 @@ export const SaarApp: React.FC = () => {
       .fetchGlobalCatalog(true)
       .then(() => setRegistryTick((t) => t + 1))
       .catch(() => {});
-    if (yantraRegistry.isVaultUnlocked()) {
+    // Sync plaintext Workspace Archive even before Key Vault is unlocked
+    if (yantraAuth.isUnlocked() && yantraRegistry.getActiveWorkspace()) {
       void syncWorkspaceArchive();
     }
     registerSaarPwaServiceWorker();
@@ -402,6 +434,7 @@ export const SaarApp: React.FC = () => {
     processAbortRef.current?.abort();
     mixAbortRef.current?.abort();
     chatAbortRef.current?.abort();
+    setIsVaultModalOpen(false);
     yantraRegistry.lockVault?.();
     yantraAuth.signOut();
     setShowPlayer(false);
@@ -410,14 +443,16 @@ export const SaarApp: React.FC = () => {
     setEntryGate('auth');
   }
 
-  // --- 2-SCREEN ENTRY GATE ---
+  // --- 2-SCREEN ENTRY GATE (NO KEY VAULT PASSPHRASE UPFRONT) ---
   if (entryGate === 'auth') {
     return (
       <AuthGatePanel
         auth={yantraAuth}
         appTitle="Saar"
         appSubtitle="SHRUTI · SMARAN · MANNAN"
-        onAuthenticated={() => setEntryGate('workspace')}
+        onAuthenticated={() =>
+          setEntryGate(yantraRegistry.getActiveWorkspace() ? 'app' : 'workspace')
+        }
         onContinueOffline={() => setEntryGate('app')}
       />
     );
@@ -429,6 +464,7 @@ export const SaarApp: React.FC = () => {
         auth={yantraAuth}
         vaultManager={yantraRegistry}
         appTitle="Saar"
+        appId="saar"
         onWorkspaceReady={() => {
           syncModelsFromVault();
           void syncWorkspaceArchive();
@@ -841,7 +877,9 @@ export const SaarApp: React.FC = () => {
     signal?: AbortSignal
   ): Promise<SmaranArtifact> {
     const model = yantraRegistry.getModel(activeSmaranModelId);
-    if (!model) throw new Error('Select a Smaran model first.');
+    if (!model) {
+      throw new Error('No keyed Smaran model available. Open Keys to select a model and enter its API key.');
+    }
     const systemPrompt = `You are Saar Smaran. Distill this ${audio.posture.toUpperCase()} transcript into a clear, structured reflection with key takeaways, decisions, and open questions. Preserve nuance and Hinglish/Indic terms naturally.`;
     const summary = await runSaarGenerate(model.id, systemPrompt, shrutiText, signal);
     return {
@@ -859,8 +897,11 @@ export const SaarApp: React.FC = () => {
     setOpenMenuId(null);
     if (isProcessing) return;
     if (!yantraRegistry.isVaultUnlocked()) {
-      setEntryGate('workspace');
-      setStatusNote('Error: Unlock your Key Vault first.');
+      openKeyVaultUnlockPrompt('Unlock your Ecosystem Key Vault to run Smaran reflection.');
+      return;
+    }
+    if (!activeSmaranModelId) {
+      setStatusNote('Error: No keyed Smaran model available. Open Keys to select a model and add its API key.');
       return;
     }
 
@@ -995,16 +1036,51 @@ export const SaarApp: React.FC = () => {
     const audio = vault.audios.find((a) => a.id === selectedAudioId);
     if (!audio || isProcessing) return;
 
+    const existingShruti = vault.shrutis.find((s) => s.audioId === audio.id);
+    const existingSmaran = vault.smarans.find((s) => s.audioId === audio.id);
+    const needsShrutiRun = runMode === 'shruti_only' || !existingShruti;
+    const needsSmaranRun =
+      runMode === 'shruti_smaran' || (runMode === 'all_3' && !existingSmaran);
+    const needsMannanRun = runMode === 'all_3';
+
     const shrutiModel = yantraRegistry.getModel(activeShrutiModelId);
-    if (!shrutiModel) {
-      setStatusNote('Error: No Shruti model available. Check Model Registry in Keys.');
+    const pureLocalShrutiOnly =
+      runMode === 'shruti_only' && shrutiModel?.protocol === 'local';
+
+    // Prompt Key Vault unlock upfront before running any cloud stage in the pipeline
+    if (!yantraRegistry.isVaultUnlocked() && !pureLocalShrutiOnly) {
+      openKeyVaultUnlockPrompt(
+        'Unlock your Ecosystem Key Vault to run cloud AI stages on this tape.'
+      );
       return;
     }
 
-    if (shrutiModel.protocol !== 'local' && !yantraRegistry.isVaultUnlocked()) {
-      setEntryGate('workspace');
-      setStatusNote('Error: Unlock your Key Vault to run cloud models.');
-      return;
+    if (needsShrutiRun) {
+      if (!shrutiModel) {
+        setStatusNote('Error: No keyed Shruti model available. Open Keys to select a model and enter its API key.');
+        return;
+      }
+      const shrCheck = yantraRegistry.isModelRunnable(shrutiModel.id);
+      if (!shrCheck.ok) {
+        setStatusNote(`Error: ${shrCheck.message || 'Shruti model is missing its API key.'}`);
+        return;
+      }
+    }
+
+    if (needsSmaranRun) {
+      const smCheck = yantraRegistry.isModelRunnable(activeSmaranModelId);
+      if (!smCheck.ok) {
+        setStatusNote(`Error: ${smCheck.message || 'No keyed Smaran model available in Keys.'}`);
+        return;
+      }
+    }
+
+    if (needsMannanRun) {
+      const mnCheck = yantraRegistry.isModelRunnable(activeMannanModelId);
+      if (!mnCheck.ok) {
+        setStatusNote(`Error: ${mnCheck.message || 'No keyed Mannan model available in Keys.'}`);
+        return;
+      }
     }
 
     const controller = new AbortController();
@@ -1012,14 +1088,13 @@ export const SaarApp: React.FC = () => {
     setIsProcessing(true);
     try {
       const { signal } = controller;
-      const existingShruti = vault.shrutis.find((s) => s.audioId === audio.id);
       let shruti: ShrutiArtifact;
       let afterShruti: SaarVaultState = vault;
 
-      if (runMode !== 'shruti_only' && existingShruti) {
+      if (!needsShrutiRun && existingShruti) {
         shruti = existingShruti;
       } else {
-        if (shrutiModel.protocol === 'local') {
+        if (shrutiModel!.protocol === 'local') {
           const enableDiarization =
             audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
           shruti = await raceWithAbort(
@@ -1039,16 +1114,16 @@ export const SaarApp: React.FC = () => {
         } else {
           const enableDiarization =
             audio.posture === 'samwad' || (audio.posture === 'vyakhya' && vyakhyaDiarize);
-          const labId = shrutiModel.labId || shrutiModel.provider;
+          const labId = shrutiModel!.labId || shrutiModel!.provider;
           const apiKey =
-            yantraRegistry.getProviderKey(labId) || yantraRegistry.getProviderKey(shrutiModel.provider);
+            yantraRegistry.getProviderKey(labId) || yantraRegistry.getProviderKey(shrutiModel!.provider);
           const endpointSpec =
             yantraRegistry.getProviderEndpointConfig?.(labId) ||
-            yantraRegistry.getProviderEndpointConfig?.(shrutiModel.provider);
+            yantraRegistry.getProviderEndpointConfig?.(shrutiModel!.provider);
           const resolvedModelId =
-            shrutiModel.id.toLowerCase() === 'saaras' || shrutiModel.id.toLowerCase() === 'saarika'
+            shrutiModel!.id.toLowerCase() === 'saaras' || shrutiModel!.id.toLowerCase() === 'saarika'
               ? 'saaras:v4'
-              : shrutiModel.id;
+              : shrutiModel!.id;
 
           shruti = await raceWithAbort(
             runShruti(audio, {
@@ -1085,12 +1160,12 @@ export const SaarApp: React.FC = () => {
       let nextMannans = afterShruti.mannans;
 
       if (runMode === 'shruti_smaran' || runMode === 'all_3') {
-        const existingSmaran = afterShruti.smarans.find((s) => s.audioId === audio.id);
+        const afterExistingSmaran = afterShruti.smarans.find((s) => s.audioId === audio.id);
         const smModel = yantraRegistry.getModel(activeSmaranModelId);
         let smaran: SmaranArtifact;
 
-        if (runMode === 'all_3' && existingSmaran) {
-          smaran = existingSmaran;
+        if (runMode === 'all_3' && afterExistingSmaran) {
+          smaran = afterExistingSmaran;
         } else {
           setStatusNote(`SMARAN: Structuring via ${smModel?.label || 'Model'}...`);
           smaran = await runSmaranViaModel(resolveShrutiTranscript(shruti), audio, shruti.id, signal);
@@ -1103,7 +1178,7 @@ export const SaarApp: React.FC = () => {
         if (runMode === 'all_3') {
           if (signal.aborted) return;
           const mnModel = yantraRegistry.getModel(activeMannanModelId);
-          if (!mnModel) throw new Error('Select a Mannan model first.');
+          if (!mnModel) throw new Error('Select a keyed Mannan model first.');
           setStatusNote(`MANNAN: Synthesizing via ${mnModel.label}...`);
           const bodyMarkdown = await runSaarGenerate(
             mnModel.id,
@@ -1164,14 +1239,14 @@ export const SaarApp: React.FC = () => {
     }
 
     if (!yantraRegistry.isVaultUnlocked()) {
-      setEntryGate('workspace');
-      setStatusNote('Error: Unlock your Key Vault first.');
+      openKeyVaultUnlockPrompt('Unlock your Ecosystem Key Vault to churn a Manthan synthesis.');
       return;
     }
 
     const mnModel = yantraRegistry.getModel(activeMannanModelId);
-    if (!mnModel) {
-      setStatusNote('Error: Select a Mannan model first.');
+    const mnCheck = yantraRegistry.isModelRunnable(activeMannanModelId);
+    if (!mnModel || !mnCheck.ok) {
+      setStatusNote(`Error: ${mnCheck.message || 'Select a keyed Mannan model in Keys first.'}`);
       return;
     }
 
@@ -1259,13 +1334,13 @@ export const SaarApp: React.FC = () => {
       return;
     }
     if (!yantraRegistry.isVaultUnlocked()) {
-      setEntryGate('workspace');
-      setStatusNote('Error: Unlock your Key Vault first.');
+      openKeyVaultUnlockPrompt('Unlock your Ecosystem Key Vault to run Manthan Brainstorm.');
       return;
     }
     const mnModel = yantraRegistry.getModel(activeMannanModelId);
-    if (!mnModel) {
-      setStatusNote('Error: Select a Mannan model first.');
+    const mnCheck = yantraRegistry.isModelRunnable(activeMannanModelId);
+    if (!mnModel || !mnCheck.ok) {
+      setStatusNote(`Error: ${mnCheck.message || 'Select a keyed Mannan model in Keys first.'}`);
       return;
     }
 
@@ -1431,10 +1506,11 @@ export const SaarApp: React.FC = () => {
   );
   const kshanLinkState = kshanManifest?.linkState || 'disconnected';
 
-  const vaultProviderLabel = (activeShrutiModel?.label || 'MODEL').toUpperCase();
-  const manthanProviderLabel = (activeMannanModel?.label || 'MODEL').toUpperCase();
+  const vaultProviderLabel = (activeShrutiModel?.label || (isVaultUnlocked ? 'NO KEYED MODEL' : 'VAULT LOCKED')).toUpperCase();
+  const manthanProviderLabel = (activeMannanModel?.label || (isVaultUnlocked ? 'NO KEYED MODEL' : 'VAULT LOCKED')).toUpperCase();
 
   const authProfile = yantraAuth.getSession() as AuthUserProfile | null;
+  const activeWorkspace = yantraRegistry.getActiveWorkspace();
 
   async function handleTranslateArtifact(
     stage: FolioSheet,
@@ -1445,13 +1521,22 @@ export const SaarApp: React.FC = () => {
     setOpenMenuId(null);
     if (isProcessing) return;
     if (!yantraRegistry.isVaultUnlocked()) {
-      setEntryGate('workspace');
-      setStatusNote('Error: Unlock your Key Vault first.');
+      openKeyVaultUnlockPrompt('Unlock your Ecosystem Key Vault to translate this artifact.');
       return;
     }
     const selectedLangObj =
       TRANSLATE_LANGUAGES.find((l) => l.code === targetTranslateLang) || TRANSLATE_LANGUAGES[0];
     const lang = selectedLangObj.label;
+
+    const translationModels = getModelsForSaarStage('04_translation');
+    const translationModelId = translationModels[0]?.id || activeSmaranModelId;
+    const trCheck = yantraRegistry.isModelRunnable(translationModelId);
+    if (!translationModelId || !trCheck.ok) {
+      setStatusNote(
+        `Error: ${trCheck.message || 'No keyed translation model available. Open Keys first.'}`
+      );
+      return;
+    }
 
     const controller = new AbortController();
     processAbortRef.current = controller;
@@ -1460,8 +1545,6 @@ export const SaarApp: React.FC = () => {
       setStatusNote(
         `TRANSLATING (${languageHint === 'auto' ? 'AUTO' : languageHint} → ${lang.toUpperCase()})...`
       );
-      const translationModels = getModelsForSaarStage('04_translation');
-      const translationModelId = translationModels[0]?.id || activeSmaranModelId;
       let translated: string;
       if (translationModelId) {
         const modelApi = new YantraModelAPI(yantraRegistry);
@@ -1897,8 +1980,8 @@ export const SaarApp: React.FC = () => {
         </div>
       </header>
 
-      {/* Startup Lock Banner */}
-      {!yantraRegistry.isVaultUnlocked() && activeTab !== 'settings' && (
+      {/* Non-Blocking Key Vault Banner (opens in-app modal instead of unmounting Saar) */}
+      {!isVaultUnlocked && activeTab !== 'settings' && (
         <div
           style={{
             padding: '10px 14px',
@@ -1913,13 +1996,17 @@ export const SaarApp: React.FC = () => {
             fontSize: 14
           }}
         >
-          <span>Key Vault is locked. Unlock a Workspace to access your cloud keys and models.</span>
+          <span>
+            Key Vault is locked — browse tapes &amp; Folios freely, or unlock your Ecosystem Key Vault to run AI stages.
+          </span>
           <button
             type="button"
             className="saar-btn saar-btn-terracotta saar-btn-sm"
-            onClick={() => setEntryGate('workspace')}
+            onClick={() =>
+              openKeyVaultUnlockPrompt('Unlock your Ecosystem Key Vault to enable cloud AI models.')
+            }
           >
-            Unlock Vault
+            Unlock Key Vault
           </button>
         </div>
       )}
@@ -2146,14 +2233,20 @@ export const SaarApp: React.FC = () => {
                   <select
                     className="saar-inline-select"
                     value={activeShrutiModelId}
-                    disabled={!isVaultOwner}
+                    disabled={!canPickStageModel}
                     onChange={(e) => setShrutiModelId(e.target.value)}
                   >
-                    {shrutiModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
+                    {shrutiModels.length === 0 ? (
+                      <option value="">
+                        {isVaultUnlocked ? 'No keyed Shruti model' : 'Unlock Key Vault'}
                       </option>
-                    ))}
+                    ) : (
+                      shrutiModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </label>
               </div>
@@ -2165,14 +2258,20 @@ export const SaarApp: React.FC = () => {
                     <select
                       className="saar-inline-select"
                       value={activeSmaranModelId}
-                      disabled={!isVaultOwner}
+                      disabled={!canPickStageModel}
                       onChange={(e) => setSmaranModelId(e.target.value)}
                     >
-                      {smaranModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.label}
+                      {smaranModels.length === 0 ? (
+                        <option value="">
+                          {isVaultUnlocked ? 'No keyed Smaran model' : 'Unlock Key Vault'}
                         </option>
-                      ))}
+                      ) : (
+                        smaranModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </label>
                 </div>
@@ -2185,14 +2284,20 @@ export const SaarApp: React.FC = () => {
                     <select
                       className="saar-inline-select"
                       value={activeMannanModelId}
-                      disabled={!isVaultOwner}
+                      disabled={!canPickStageModel}
                       onChange={(e) => setMannanModelId(e.target.value)}
                     >
-                      {mannanModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.label}
+                      {mannanModels.length === 0 ? (
+                        <option value="">
+                          {isVaultUnlocked ? 'No keyed Mannan model' : 'Unlock Key Vault'}
                         </option>
-                      ))}
+                      ) : (
+                        mannanModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </label>
                 </div>
@@ -2460,14 +2565,20 @@ export const SaarApp: React.FC = () => {
                   <select
                     className="saar-inline-select"
                     value={activeMannanModelId}
-                    disabled={!isVaultOwner}
+                    disabled={!canPickStageModel}
                     onChange={(e) => setMannanModelId(e.target.value)}
                   >
-                    {mannanModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
+                    {mannanModels.length === 0 ? (
+                      <option value="">
+                        {isVaultUnlocked ? 'No keyed Mannan model' : 'Unlock Key Vault'}
                       </option>
-                    ))}
+                    ) : (
+                      mannanModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </label>
               </div>
@@ -2814,7 +2925,7 @@ export const SaarApp: React.FC = () => {
       {activeTab === 'settings' && (
         <section className="saar-paper" style={{ maxWidth: 680 }}>
           <h2 className="saar-paper-title" style={{ marginBottom: 16 }}>
-            Workspace &amp; Key Vault
+            Workspace &amp; Ecosystem Key Vault
           </h2>
 
           {pwaEnv.isIos && !pwaEnv.isStandalone && (
@@ -2830,6 +2941,11 @@ export const SaarApp: React.FC = () => {
             <YantraKeyringPanel
               onVaultChange={syncModelsFromVault}
               onSwitchWorkspace={() => setEntryGate('workspace')}
+              onOpenUnlockModal={(reason) =>
+                openKeyVaultUnlockPrompt(
+                  reason || 'Unlock your Ecosystem Key Vault to manage keys and cloud models.'
+                )
+              }
             />
           </div>
 
@@ -2943,6 +3059,24 @@ export const SaarApp: React.FC = () => {
           </div>
         </div>
       )}
+
+      <KeyVaultUnlockModal
+        isOpen={isVaultModalOpen}
+        auth={yantraAuth}
+        vaultManager={yantraRegistry}
+        reason={vaultModalReason}
+        preferredVaultId={activeWorkspace?.vaultId}
+        onUnlocked={() => {
+          setIsVaultModalOpen(false);
+          setVaultModalReason('');
+          syncModelsFromVault();
+          setStatusNote('KEY VAULT UNLOCKED — Ready to run AI stages.');
+        }}
+        onClose={() => {
+          setIsVaultModalOpen(false);
+          setVaultModalReason('');
+        }}
+      />
 
       <KshanSyncSheet
         isOpen={isKshanSyncOpen}
