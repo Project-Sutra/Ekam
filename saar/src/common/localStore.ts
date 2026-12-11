@@ -182,10 +182,16 @@ export async function saveByokKeys(keys: ByokKeys): Promise<void> {
   });
 }
 
-export async function loadVaultState(): Promise<SaarVaultState> {
+function resolveVaultStorageKey(workspaceId?: string): string {
+  const clean = (workspaceId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+  return clean ? `${VAULT_KEY}_${clean}` : VAULT_KEY;
+}
+
+export async function loadVaultState(workspaceId?: string): Promise<SaarVaultState> {
   try {
     await Preferences.remove({ key: LEGACY_VAULT_KEY }).catch(() => {});
-    const { value } = await Preferences.get({ key: VAULT_KEY });
+    const scopedKey = resolveVaultStorageKey(workspaceId);
+    const { value } = await Preferences.get({ key: scopedKey });
     if (!value) return { ...EMPTY_VAULT_STATE, deletedIds: {}, purgedAudioIds: {} };
     const parsed = JSON.parse(value) as Partial<SaarVaultState>;
     return pruneVaultStateWithTombstones({
@@ -202,10 +208,13 @@ export async function loadVaultState(): Promise<SaarVaultState> {
   }
 }
 
-export async function saveVaultState(state: SaarVaultState): Promise<void> {
+export async function saveVaultState(
+  state: SaarVaultState,
+  workspaceId?: string
+): Promise<void> {
   const safeState = sanitizeForPreferences(state);
   await Preferences.set({
-    key: VAULT_KEY,
+    key: resolveVaultStorageKey(workspaceId),
     value: JSON.stringify(safeState)
   });
 }
@@ -303,15 +312,17 @@ export async function deleteAudioFileFromDisk(storagePath?: string): Promise<voi
   }).catch(() => {});
 }
 
-export async function clearVaultState(): Promise<void> {
-  await Preferences.remove({ key: VAULT_KEY }).catch(() => {});
-  await Preferences.remove({ key: LEGACY_VAULT_KEY }).catch(() => {});
-  if (Capacitor.isNativePlatform()) {
-    await Filesystem.rmdir({
-      path: AUDIO_DIR,
-      directory: Directory.Data,
-      recursive: true
-    }).catch(() => {});
+export async function clearVaultState(workspaceId?: string): Promise<void> {
+  await Preferences.remove({ key: resolveVaultStorageKey(workspaceId) }).catch(() => {});
+  if (!workspaceId) {
+    await Preferences.remove({ key: LEGACY_VAULT_KEY }).catch(() => {});
+    if (Capacitor.isNativePlatform()) {
+      await Filesystem.rmdir({
+        path: AUDIO_DIR,
+        directory: Directory.Data,
+        recursive: true
+      }).catch(() => {});
+    }
   }
 }
 
