@@ -99,34 +99,43 @@ export function pruneVaultStateWithTombstones(state: SaarVaultState): SaarVaultS
       };
     });
 
+  const liveAudioIds = new Set(audios.map((a) => a.id));
+
   const shrutis = (Array.isArray(state.shrutis) ? state.shrutis : []).filter(
-    (s) => s && !deletedIds[s.id] && (!s.audioId || !deletedIds[s.audioId])
+    (s) =>
+      s &&
+      !deletedIds[s.id] &&
+      (!s.audioId || (!deletedIds[s.audioId] && liveAudioIds.has(s.audioId)))
   );
 
   const smarans = (Array.isArray(state.smarans) ? state.smarans : []).filter(
     (s) =>
       s &&
       !deletedIds[s.id] &&
-      (!s.audioId || !deletedIds[s.audioId]) &&
+      (!s.audioId || (!deletedIds[s.audioId] && liveAudioIds.has(s.audioId))) &&
       (!s.shrutiId || !deletedIds[s.shrutiId])
   );
+
+  const liveSmaranIds = new Set(smarans.map((s) => s.id));
 
   const pdfs = (Array.isArray(state.pdfs) ? state.pdfs : []).filter(
     (p) => p && !deletedIds[p.id]
   );
+
+  const livePdfIds = new Set(pdfs.map((p) => p.id));
 
   const mannans = (Array.isArray(state.mannans) ? state.mannans : [])
     .filter((m) => m && !deletedIds[m.id])
     .map((m) => ({
       ...m,
       sourceAudioIds: Array.isArray(m.sourceAudioIds)
-        ? m.sourceAudioIds.filter((aid) => !deletedIds[aid])
+        ? m.sourceAudioIds.filter((aid) => !deletedIds[aid] && liveAudioIds.has(aid))
         : [],
       sourceSmaranIds: Array.isArray(m.sourceSmaranIds)
-        ? m.sourceSmaranIds.filter((sid) => !deletedIds[sid])
+        ? m.sourceSmaranIds.filter((sid) => !deletedIds[sid] && liveSmaranIds.has(sid))
         : [],
       sourcePdfIds: Array.isArray(m.sourcePdfIds)
-        ? m.sourcePdfIds.filter((pid) => !deletedIds[pid])
+        ? m.sourcePdfIds.filter((pid) => !deletedIds[pid] && livePdfIds.has(pid))
         : []
     }));
 
