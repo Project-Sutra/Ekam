@@ -2,11 +2,12 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Preferences } from '@capacitor/preferences';
 import { Share } from '@capacitor/share';
-import { AudioRecordItem, SaarVaultState } from '../types/saar';
+import { AudioRecordItem, SaarLanguageConfig, SaarVaultState } from '../types/saar';
 
 const VAULT_KEY = 'sutra_saar_vault_v2';
 const LEGACY_VAULT_KEY = 'sutra_saar_vault_v1';
 const KEYS_STORAGE_KEY = 'sutra_saar_byok_keys_v1';
+const LANG_ROSTER_KEY = 'sutra_saar_languages_v1';
 const AUDIO_DIR = 'saar_audio';
 
 export interface ByokKeys {
@@ -125,7 +126,16 @@ export function pruneVaultStateWithTombstones(state: SaarVaultState): SaarVaultS
   const livePdfIds = new Set(pdfs.map((p) => p.id));
 
   const mannans = (Array.isArray(state.mannans) ? state.mannans : [])
-    .filter((m) => m && !deletedIds[m.id])
+    .filter((m) => {
+      if (!m || deletedIds[m.id]) return false;
+      // Tape-level Mannan stays linked to its parent tape and cascades when that tape is deleted;
+      // Free-standing Manthan (kind !== 'mannan' && !m.audioId) always stands free.
+      const isTapeBoundMannan = m.kind === 'mannan' || Boolean(m.audioId);
+      if (isTapeBoundMannan && m.audioId) {
+        if (deletedIds[m.audioId] || !liveAudioIds.has(m.audioId)) return false;
+      }
+      return true;
+    })
     .map((m) => ({
       ...m,
       sourceAudioIds: Array.isArray(m.sourceAudioIds)
@@ -388,4 +398,56 @@ export async function saveTextToLocalDevice(baseTitle: string, content: string):
   }
 
   return exportTextFile(baseTitle, cleanContent);
+}
+
+
+export const DEFAULT_SAAR_LANGUAGES: SaarLanguageConfig[] = [
+  // Primary
+  { code: 'en-IN', label: 'English', nativeName: 'English', scriptName: 'Latin script', group: 'primary', enabled: true, sarvamSupported: true },
+  { code: 'hi-IN', label: 'Hindi', nativeName: 'हिन्दी', scriptName: 'Devanagari script', group: 'primary', enabled: true, sarvamSupported: true },
+  // Regional Indic (enabled by default based on user proximity)
+  { code: 'mr-IN', label: 'Marathi', nativeName: 'मराठी', scriptName: 'Devanagari script', group: 'indic', enabled: true, sarvamSupported: true },
+  { code: 'ta-IN', label: 'Tamil', nativeName: 'தமிழ்', scriptName: 'Tamil script', group: 'indic', enabled: true, sarvamSupported: true },
+  { code: 'te-IN', label: 'Telugu', nativeName: 'తెలుగు', scriptName: 'Telugu script', group: 'indic', enabled: true, sarvamSupported: true },
+  { code: 'kn-IN', label: 'Kannada', nativeName: 'ಕನ್ನಡ', scriptName: 'Kannada script', group: 'indic', enabled: true, sarvamSupported: true },
+  { code: 'ml-IN', label: 'Malayalam', nativeName: 'മലയാളം', scriptName: 'Malayalam script', group: 'indic', enabled: true, sarvamSupported: true },
+  { code: 'bn-IN', label: 'Bengali', nativeName: 'বাংলা', scriptName: 'Bengali script', group: 'indic', enabled: true, sarvamSupported: true },
+  { code: 'as-IN', label: 'Assamese', nativeName: 'অসমীয়া', scriptName: 'Assamese / Bengali script', group: 'indic', enabled: true, sarvamSupported: true },
+  { code: 'pa-IN', label: 'Punjabi', nativeName: 'ਪੰਜਾਬੀ', scriptName: 'Gurmukhi script', group: 'indic', enabled: true, sarvamSupported: true },
+  // Optional Indic (1-tap toggle on anytime)
+  { code: 'gu-IN', label: 'Gujarati', nativeName: 'ગુજરાતી', scriptName: 'Gujarati script', group: 'indic', enabled: false, sarvamSupported: true },
+  { code: 'od-IN', label: 'Odia', nativeName: 'ଓଡ଼ିଆ', scriptName: 'Odia script', group: 'indic', enabled: false, sarvamSupported: true },
+  { code: 'ur-IN', label: 'Urdu', nativeName: 'اردو', scriptName: 'Perso-Arabic script', group: 'indic', enabled: false, sarvamSupported: true },
+  // International
+  { code: 'fr-FR', label: 'French', nativeName: 'Français', scriptName: 'Latin script', group: 'international', enabled: true, sarvamSupported: false },
+  { code: 'de-DE', label: 'German', nativeName: 'Deutsch', scriptName: 'Latin script', group: 'international', enabled: true, sarvamSupported: false },
+  { code: 'es-ES', label: 'Spanish', nativeName: 'Español', scriptName: 'Latin script', group: 'international', enabled: true, sarvamSupported: false },
+  { code: 'zh-CN', label: 'Mandarin', nativeName: '中文', scriptName: 'Simplified Chinese characters', group: 'international', enabled: true, sarvamSupported: false },
+  { code: 'ja-JP', label: 'Japanese', nativeName: '日本語', scriptName: 'Japanese script (Kanji/Kana)', group: 'international', enabled: true, sarvamSupported: false }
+];
+
+export function loadLanguageRoster(): SaarLanguageConfig[] {
+  try {
+    const raw = localStorage.getItem(LANG_ROSTER_KEY);
+    if (!raw) return DEFAULT_SAAR_LANGUAGES.map((l) => ({ ...l }));
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return DEFAULT_SAAR_LANGUAGES.map((l) => ({ ...l }));
+    }
+    const valid = parsed.filter(
+      (item): item is SaarLanguageConfig =>
+        Boolean(item && typeof item.code === 'string' && typeof item.label === 'string')
+    );
+    return valid.length > 0 ? valid : DEFAULT_SAAR_LANGUAGES.map((l) => ({ ...l }));
+  } catch {
+    return DEFAULT_SAAR_LANGUAGES.map((l) => ({ ...l }));
+  }
+}
+
+export function saveLanguageRoster(roster: SaarLanguageConfig[]): void {
+  try {
+    localStorage.setItem(LANG_ROSTER_KEY, JSON.stringify(roster));
+  } catch {
+    // ignore storage errors
+  }
 }
