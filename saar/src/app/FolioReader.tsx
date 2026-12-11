@@ -12,6 +12,8 @@ export interface FolioRunItem {
   modelBadge?: string;
   isOpenRouter?: boolean;
   actions?: React.ReactNode;
+  /** Optional linked-translation view bar or lineage badge rendered below the runbar */
+  subBar?: React.ReactNode;
   speakerRoster?: React.ReactNode;
 }
 
@@ -573,6 +575,7 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
         </div>
       )}
 
+      {activeRun?.subBar}
       {activeRun?.speakerRoster}
 
       <div

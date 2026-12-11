@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import './saarTheme.css';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
+import { Directory, Filesystem } from '@capacitor/filesystem';
 import {
   AuthGatePanel,
   KeyVaultUnlockModal,
@@ -14,11 +15,14 @@ import {
 } from '../common/exportFormats';
 import {
   clearVaultState,
+  DEFAULT_SAAR_LANGUAGES,
   deleteAudioFileFromDisk,
   EMPTY_VAULT_STATE,
+  loadLanguageRoster,
   loadVaultState,
   pruneVaultStateWithTombstones,
   resolveAudioPlaybackUrl,
+  saveLanguageRoster,
   saveVaultState
 } from '../common/localStore';
 import {
@@ -53,10 +57,13 @@ import { MockKshanaClipSource } from '../kshana/mockClips';
 import { DiarizedShrutiArtifact, runShruti, WhisperModelSize } from '../shruti/shrutiEngine';
 import { applySpeakerMap, extractSpeakersFromTranscript } from '../shruti/speakerUtils';
 import {
+  ArtifactTranslationEntry,
   AudioRecordItem,
+  LanguageGroup,
   MannanSynthesis,
   PdfSourceItem,
   PostureMode,
+  SaarLanguageConfig,
   SaarVaultState,
   ShrutiArtifact,
   SmaranArtifact
@@ -103,108 +110,70 @@ import {
 
 const mockSource = new MockKshanaClipSource();
 
-const TRANSLATE_LANGUAGES: Array<{
-  code: string;
-  label: string;
-  nativeName: string;
-  scriptName: string;
-  scriptRange?: RegExp;
-  strictRule: string;
-}> = [
-  {
-    code: 'hi-IN',
-    label: 'Hindi',
-    nativeName: 'हिन्दी',
-    scriptName: 'Devanagari script',
-    scriptRange: /[ऀ-ॿ]/g,
-    strictRule: 'Translate strictly into natural Hindi (हिन्दी) using Devanagari script. Do NOT output Marathi or Gujarati.'
-  },
-  {
-    code: 'en-IN',
-    label: 'English',
-    nativeName: 'English',
-    scriptName: 'Latin script',
-    strictRule: 'Translate strictly into clear, natural English using Latin script.'
-  },
-  {
-    code: 'mr-IN',
-    label: 'Marathi',
-    nativeName: 'मराठी',
-    scriptName: 'Devanagari script',
-    scriptRange: /[ऀ-ॿ]/g,
-    strictRule: 'Translate strictly into natural Marathi (मराठी) using Devanagari script. Do NOT output Hindi or Gujarati.'
-  },
-  {
-    code: 'ta-IN',
-    label: 'Tamil',
-    nativeName: 'தமிழ்',
-    scriptName: 'Tamil script',
-    scriptRange: /[஀-௿]/g,
-    strictRule: 'Translate strictly into natural Tamil (தமிழ்) using Tamil script only. Do NOT use Devanagari or any other Indic script.'
-  },
-  {
-    code: 'te-IN',
-    label: 'Telugu',
-    nativeName: 'తెలుగు',
-    scriptName: 'Telugu script',
-    scriptRange: /[ఀ-౿]/g,
-    strictRule: 'Translate strictly into natural Telugu (తెలుగు) using Telugu script only. Do NOT use Devanagari or Kannada script.'
-  },
-  {
-    code: 'bn-IN',
-    label: 'Bengali',
-    nativeName: 'বাংলা',
-    scriptName: 'Bengali script',
-    scriptRange: /[ঀ-৿]/g,
-    strictRule: 'Translate strictly into natural Bengali (বাংলা) using Bengali script only. Do NOT use Devanagari or Hindi.'
-  },
-  {
-    code: 'gu-IN',
-    label: 'Gujarati',
-    nativeName: 'ગુજરાતી',
-    scriptName: 'Gujarati script',
-    scriptRange: /[઀-૿]/g,
-    strictRule: 'Translate strictly into natural Gujarati (ગુજરાતી) using Gujarati script (U+0A80-U+0AFF) ONLY. Do NOT output Devanagari, Marathi, or Hindi.'
-  },
-  {
-    code: 'kn-IN',
-    label: 'Kannada',
-    nativeName: 'ಕನ್ನಡ',
-    scriptName: 'Kannada script',
-    scriptRange: /[ಀ-೿]/g,
-    strictRule: 'Translate strictly into natural Kannada (ಕನ್ನಡ) using Kannada script only. Do NOT use Devanagari or Telugu script.'
-  },
-  {
-    code: 'ml-IN',
-    label: 'Malayalam',
-    nativeName: 'മലയാളം',
-    scriptName: 'Malayalam script',
-    scriptRange: /[ഀ-ൿ]/g,
-    strictRule: 'Translate strictly into natural Malayalam (മലയാളം) using Malayalam script only. Do NOT use Devanagari or Tamil script.'
-  },
-  {
-    code: 'pa-IN',
-    label: 'Punjabi',
-    nativeName: 'ਪੰਜਾਬੀ',
-    scriptName: 'Gurmukhi script',
-    scriptRange: /[਀-੿]/g,
-    strictRule: 'Translate strictly into natural Punjabi (ਪੰਜਾਬੀ) using Gurmukhi script only. Do NOT use Devanagari or Hindi.'
-  }
-];
+const SCRIPT_RANGES: Record<string, RegExp> = {
+  hi: /[\u0900-\u097F]/g,
+  mr: /[\u0900-\u097F]/g,
+  ta: /[\u0B80-\u0BFF]/g,
+  te: /[\u0C00-\u0C7F]/g,
+  kn: /[\u0C80-\u0CFF]/g,
+  ml: /[\u0D00-\u0D7F]/g,
+  bn: /[\u0980-\u09FF]/g,
+  as: /[\u0980-\u09FF]/g,
+  gu: /[\u0A80-\u0AFF]/g,
+  pa: /[\u0A00-\u0A7F]/g,
+  od: /[\u0B00-\u0B7F]/g,
+  or: /[\u0B00-\u0B7F]/g,
+  ur: /[\u0600-\u06FF]/g,
+  zh: /[\u4E00-\u9FFF]/g,
+  ja: /[\u3040-\u30FF\u4E00-\u9FFF]/g
+};
+
+const SARVAM_SUPPORTED_PREFIXES = new Set([
+  'en', 'hi', 'mr', 'ta', 'te', 'kn', 'ml', 'bn', 'as', 'pa', 'gu', 'od', 'or', 'ur'
+]);
+
+const OPENROUTER_TIMEOUT_MS = 25000;
+
+function isSarvamSupportedLang(lang: SaarLanguageConfig): boolean {
+  if (typeof lang.sarvamSupported === 'boolean') return lang.sarvamSupported;
+  const prefix = (lang.code || '').toLowerCase().split('-')[0];
+  return SARVAM_SUPPORTED_PREFIXES.has(prefix);
+}
+
+function buildStrictTranslationPrompt(lang: SaarLanguageConfig): string {
+  const prefix = (lang.code || '').toLowerCase().split('-')[0];
+  const isEnglish = prefix === 'en';
+  const scriptGuard = isEnglish
+    ? 'Translate strictly into clear, natural English using Latin script.'
+    : `Translate strictly into natural ${lang.label} (${lang.nativeName || lang.label}) using ${lang.scriptName || lang.label + ' script'} ONLY. Do NOT drift into another language or script (for example, do not output Devanagari/Hindi/Marathi when another language was requested).`;
+
+  return [
+    'You are an expert multilingual translator.',
+    scriptGuard,
+    'Preserve the exact meaning, Markdown formatting, headings, bullet points, and speaker labels.',
+    `Output ONLY the translated text in ${lang.label} with zero preamble or commentary.`
+  ].join(' ');
+}
 
 function verifyTranslationScript(
   output: string,
-  langSpec: (typeof TRANSLATE_LANGUAGES)[number]
+  langSpec: SaarLanguageConfig
 ): { ok: boolean; reason?: string } {
   const cleaned = (output || '').trim();
   if (!cleaned) return { ok: false, reason: 'Empty translation output.' };
-  if (!langSpec.scriptRange || langSpec.code === 'en-IN') return { ok: true };
+  const prefix = (langSpec.code || '').toLowerCase().split('-')[0];
+  if (prefix === 'en' || prefix === 'fr' || prefix === 'de' || prefix === 'es') {
+    return { ok: true };
+  }
 
-  const targetMatches = cleaned.match(langSpec.scriptRange) || [];
-  const devanagariMatches = cleaned.match(/[ऀ-ॿ]/g) || [];
+  const targetRange = SCRIPT_RANGES[prefix];
+  if (!targetRange) return { ok: true };
 
-  // For unique non-Devanagari Indic scripts (Gujarati, Tamil, Telugu, Bengali, Kannada, Malayalam, Punjabi):
-  if (langSpec.code !== 'hi-IN' && langSpec.code !== 'mr-IN') {
+  const targetMatches = cleaned.match(targetRange) || [];
+  const devanagariMatches = cleaned.match(/[\u0900-\u097F]/g) || [];
+
+  // Guard unique non-Devanagari scripts (Gujarati, Tamil, Telugu, Kannada, Malayalam, Bengali, Assamese, Punjabi, Odia, Urdu, Mandarin, Japanese)
+  if (prefix !== 'hi' && prefix !== 'mr') {
     if (devanagariMatches.length > targetMatches.length && devanagariMatches.length >= 6) {
       return {
         ok: false,
@@ -219,6 +188,61 @@ function verifyTranslationScript(
     }
   }
   return { ok: true };
+}
+
+function createLinkedTimeoutSignal(
+  parentSignal: AbortSignal,
+  timeoutMs: number
+): { signal: AbortSignal; cleanup: () => void; didTimeout: () => boolean } {
+  const local = new AbortController();
+  let timedOut = false;
+  const onParentAbort = () => local.abort();
+  if (parentSignal.aborted) {
+    local.abort();
+  } else {
+    parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    local.abort();
+  }, timeoutMs);
+  return {
+    signal: local.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      window.clearTimeout(timer);
+      parentSignal.removeEventListener('abort', onParentAbort);
+    }
+  };
+}
+
+interface PendingSharedAudioPayload {
+  cachePath: string;
+  fileName: string;
+  mimeType: string;
+}
+
+function popNativeSharedAudio(): PendingSharedAudioPayload | null {
+  try {
+    const bridge = (
+      window as unknown as {
+        SaarShareBridge?: { popSharedAudio?: () => string };
+      }
+    ).SaarShareBridge;
+    const raw = bridge?.popSharedAudio?.();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingSharedAudioPayload>;
+    if (parsed && parsed.cachePath) {
+      return {
+        cachePath: parsed.cachePath,
+        fileName: parsed.fileName || `Shared_Call_${Date.now()}.m4a`,
+        mimeType: parsed.mimeType || 'audio/mp4'
+      };
+    }
+  } catch {
+    // ignore malformed bridge payloads
+  }
+  return null;
 }
 
 type ActiveTab = 'vault' | 'manthan' | 'settings';
@@ -384,7 +408,16 @@ export const SaarApp: React.FC = () => {
   const [recSeconds, setRecSeconds] = useState<number>(0);
   const [postureSelection, setPostureSelection] = useState<PostureSelection>('auto');
   const [languageHint, setLanguageHint] = useState<string>('auto');
-  const [targetTranslateLang, setTargetTranslateLang] = useState<string>('hi-IN');
+  const [languageRoster, setLanguageRoster] = useState<SaarLanguageConfig[]>(() =>
+    loadLanguageRoster()
+  );
+  const [newLangLabel, setNewLangLabel] = useState<string>('');
+  const [newLangCode, setNewLangCode] = useState<string>('');
+  const [newLangGroup, setNewLangGroup] = useState<LanguageGroup>('international');
+  /** Active language view per parent artifact ID ('original' | langCode) */
+  const [activeLangViewByArtifact, setActiveLangViewByArtifact] = useState<Record<string, string>>(
+    {}
+  );
   const [whisperModel, setWhisperModel] = useState<WhisperModelSize>('base');
   const [vyakhyaDiarize, setVyakhyaDiarize] = useState<boolean>(false);
   const [mixMode, setMixMode] = useState<'new' | 'existing'>('new');
@@ -516,7 +549,45 @@ export const SaarApp: React.FC = () => {
     probeKshanDevice(false).then((m) => setKshanManifest(m));
   }, []);
 
+  const ingestSharedAudioRef = useRef<
+    ((payload: PendingSharedAudioPayload) => Promise<void>) | null
+  >(null);
+
   useEffect(() => {
+    ingestSharedAudioRef.current = async (payload: PendingSharedAudioPayload) => {
+      try {
+        setStatusNote(`RECEIVING SHARED AUDIO "${payload.fileName}" (SAMWAD)...`);
+        const { uri } = await Filesystem.getUri({
+          path: payload.cachePath,
+          directory: Directory.Cache
+        });
+        const resp = await fetch(Capacitor.convertFileSrc(uri));
+        if (!resp.ok) throw new Error(`Could not read shared audio (${resp.status}).`);
+        const blob = await resp.blob();
+        const sharedFile = new File([blob], payload.fileName, {
+          type: payload.mimeType || blob.type || 'audio/mp4'
+        });
+        await ingestVerifiedAudioFile(sharedFile, 'samwad');
+        await Filesystem.deleteFile({
+          path: payload.cachePath,
+          directory: Directory.Cache
+        }).catch(() => {});
+      } catch (err) {
+        setStatusNote(
+          `Error: ${err instanceof Error ? err.message : 'Failed to import shared audio.'}`
+        );
+      }
+    };
+  });
+
+  useEffect(() => {
+    const drainNativeSharedAudio = () => {
+      const pending = popNativeSharedAudio();
+      if (pending && ingestSharedAudioRef.current) {
+        void ingestSharedAudioRef.current(pending);
+      }
+    };
+
     const handleKshanPush = (e: Event) => {
       const detail = (e as CustomEvent<KshanManifest>).detail;
       if (detail && Array.isArray(detail.clips)) {
@@ -526,8 +597,27 @@ export const SaarApp: React.FC = () => {
         setStatusNote(`KSHAN PUSH: ${detail.clips.length} clip(s) ready for review.`);
       }
     };
+
     window.addEventListener('kshan:push', handleKshanPush);
-    return () => window.removeEventListener('kshan:push', handleKshanPush);
+    window.addEventListener('saar:shared-audio', drainNativeSharedAudio);
+    drainNativeSharedAudio();
+
+    let stateHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) drainNativeSharedAudio();
+      })
+        .then((h) => {
+          stateHandle = h;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      window.removeEventListener('kshan:push', handleKshanPush);
+      window.removeEventListener('saar:shared-audio', drainNativeSharedAudio);
+      void stateHandle?.remove();
+    };
   }, []);
 
   useEffect(() => {
@@ -907,6 +997,9 @@ export const SaarApp: React.FC = () => {
     const nowIso = new Date().toISOString();
     const removedShrutiIds = vault.shrutis.filter((s) => s.audioId === audio.id).map((s) => s.id);
     const removedSmaranIds = vault.smarans.filter((s) => s.audioId === audio.id).map((s) => s.id);
+    const removedTapeMannanIds = vault.mannans
+      .filter((m) => (m.kind === 'mannan' || Boolean(m.audioId)) && m.audioId === audio.id)
+      .map((m) => m.id);
 
     const nextDeletedIds: Record<string, string> = { ...(vault.deletedIds || {}) };
     for (const key of buildAudioTombstoneKeys(audio)) {
@@ -914,18 +1007,21 @@ export const SaarApp: React.FC = () => {
     }
     for (const sid of removedShrutiIds) nextDeletedIds[sid] = nowIso;
     for (const smid of removedSmaranIds) nextDeletedIds[smid] = nowIso;
+    for (const mnid of removedTapeMannanIds) nextDeletedIds[mnid] = nowIso;
 
     const next: SaarVaultState = {
       ...vault,
       audios: vault.audios.filter((a) => a.id !== audio.id),
       shrutis: vault.shrutis.filter((s) => s.audioId !== audio.id),
       smarans: vault.smarans.filter((s) => s.audioId !== audio.id),
-      mannans: vault.mannans.map((m) => ({
-        ...m,
-        sourceAudioIds: Array.isArray(m.sourceAudioIds)
-          ? m.sourceAudioIds.filter((aid) => aid !== audio.id)
-          : []
-      })),
+      mannans: vault.mannans
+        .filter((m) => !removedTapeMannanIds.includes(m.id))
+        .map((m) => ({
+          ...m,
+          sourceAudioIds: Array.isArray(m.sourceAudioIds)
+            ? m.sourceAudioIds.filter((aid) => aid !== audio.id)
+            : []
+        })),
       deletedIds: nextDeletedIds
     };
     if (selectedAudioId === audio.id) {
@@ -1005,14 +1101,19 @@ export const SaarApp: React.FC = () => {
     const removedSmaranIds = vault.smarans
       .filter((s) => targetIdSet.has(s.audioId))
       .map((s) => s.id);
+    const removedTapeMannanIds = vault.mannans
+      .filter((m) => (m.kind === 'mannan' || Boolean(m.audioId)) && Boolean(m.audioId) && targetIdSet.has(m.audioId!))
+      .map((m) => m.id);
     for (const id of removedShrutiIds) nextDeletedIds[id] = nowIso;
     for (const id of removedSmaranIds) nextDeletedIds[id] = nowIso;
+    for (const id of removedTapeMannanIds) nextDeletedIds[id] = nowIso;
 
     const next: SaarVaultState = {
       ...vault,
       audios: vault.audios.filter((a) => !targetIdSet.has(a.id)),
       shrutis: vault.shrutis.filter((s) => !targetIdSet.has(s.audioId)),
       smarans: vault.smarans.filter((s) => !targetIdSet.has(s.audioId)),
+      mannans: vault.mannans.filter((m) => !removedTapeMannanIds.includes(m.id)),
       deletedIds: nextDeletedIds
     };
 
@@ -1299,7 +1400,7 @@ export const SaarApp: React.FC = () => {
     if (!model) {
       throw new Error('No keyed Smaran model available. Open Keys to select a model and enter its API key.');
     }
-    const systemPrompt = `You are Saar Smaran. Distill this ${audio.posture.toUpperCase()} transcript into a clear, structured reflection with key takeaways, decisions, and open questions. Preserve nuance and Hinglish/Indic terms naturally.`;
+    const systemPrompt = `You are Saar Smaran. Write strictly in clear, natural English regardless of the language or script of the input transcript. Distill this ${audio.posture.toUpperCase()} transcript into a structured reflection with key takeaways, decisions, and open questions. Preserve names, technical terms, and nuance accurately.`;
     const result = await runSaarGenerateWithMeta(
       model.id,
       systemPrompt,
@@ -1649,7 +1750,7 @@ export const SaarApp: React.FC = () => {
           setStatusNote(`MANNAN: Synthesizing via ${mnModel.label}...`);
           const mannanRes = await runSaarGenerateWithMeta(
             mnModel.id,
-            'You are Saar Mannan. Synthesize this reflection into a concise, high-signal executive digest in clean Markdown.',
+            'You are Saar Mannan. Write strictly in clear, natural English. Synthesize this reflection into a concise, high-signal executive digest in clean Markdown.',
             smaran.summary,
             signal,
             (meta: ModelExecutionMeta) => {
@@ -1662,9 +1763,15 @@ export const SaarApp: React.FC = () => {
           const mnTitleSuffix = mannanRes.meta.isOpenRouter ? mnDisplayLabel : mnModel.label;
           const mannan = {
             id: `mnn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            kind: 'mannan',
+            audioId: audio.id,
+            shrutiId: shruti.id,
+            smaranId: smaran.id,
             title: `${audio.title} · ${mnTitleSuffix}`,
             bodyMarkdown: mannanRes.text,
             sourceAudioIds: [audio.id],
+            sourceSmaranIds: [smaran.id],
+            sourcePdfIds: [],
             requestedModelId: mannanRes.meta.requestedModelId,
             resolvedModel: mannanRes.meta.resolvedModel,
             isOpenRouter: mannanRes.meta.isOpenRouter,
@@ -1751,7 +1858,7 @@ export const SaarApp: React.FC = () => {
 
       const manthanRes = await runSaarGenerateWithMeta(
         mnModel.id,
-        'You are Saar Manthan. Churn and synthesize all provided transcripts, reflections, and documents into one cohesive, deeply structured Markdown synthesis with themes, contradictions, insights, and next actions.',
+        'You are Saar Manthan. Write strictly in clear, natural English regardless of the language of any source transcript. Churn and synthesize all provided transcripts, reflections, and documents into one cohesive, deeply structured Markdown synthesis with themes, contradictions, insights, and next actions.',
         parts.join('\n\n'),
         controller.signal,
         (meta: ModelExecutionMeta) => {
@@ -1771,18 +1878,37 @@ export const SaarApp: React.FC = () => {
           ...chosenSmarans.map((s) => s.audioId)
         ])
       );
+      const sourceSmaranIds = Array.from(
+        new Set([
+          ...(mixMode === 'existing' && existing && Array.isArray(existing.sourceSmaranIds)
+            ? existing.sourceSmaranIds
+            : []),
+          ...chosenSmarans.map((s) => s.id)
+        ])
+      );
+      const sourcePdfIds = Array.from(
+        new Set([
+          ...(mixMode === 'existing' && existing && Array.isArray(existing.sourcePdfIds)
+            ? existing.sourcePdfIds
+            : []),
+          ...chosenPdfs.map((p) => p.id)
+        ])
+      );
 
       const mixed = {
         id:
           mixMode === 'existing' && existing
             ? existing.id
             : `mnn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'manthan',
         title:
           mixMode === 'existing' && existing
             ? existing.title
             : `Manthan · ${mnLabelForTitle} · ${new Date().toLocaleDateString()}`,
         bodyMarkdown: manthanRes.text,
         sourceAudioIds,
+        sourceSmaranIds,
+        sourcePdfIds,
         requestedModelId: manthanRes.meta.requestedModelId,
         resolvedModel: manthanRes.meta.resolvedModel,
         isOpenRouter: manthanRes.meta.isOpenRouter,
@@ -1922,9 +2048,13 @@ export const SaarApp: React.FC = () => {
     const title = `Manthan Insight · ${new Date().toLocaleDateString()}`;
     const created = {
       id: `mnn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'manthan',
       title,
       bodyMarkdown: text,
       sourceAudioIds: [],
+      sourceSmaranIds: [],
+      sourcePdfIds: [],
+      updatedAtIso: new Date().toISOString(),
       createdAt: new Date().toISOString()
     } as unknown as MannanSynthesis;
     setTargetMannanId(created.id);
@@ -1994,7 +2124,7 @@ export const SaarApp: React.FC = () => {
   const activeAudio: AudioRecordItem | undefined = vault.audios.find((a) => a.id === selectedAudioId);
   const audioShrutis = vault.shrutis.filter((s) => s.audioId === selectedAudioId);
   const audioSmarans = vault.smarans.filter((s) => s.audioId === selectedAudioId);
-  const audioMannans = vault.mannans.filter((m) => m.sourceAudioIds.includes(selectedAudioId));
+  const audioMannans = vault.mannans.filter((m) => m.audioId === selectedAudioId || (m.kind !== 'manthan' && m.sourceAudioIds.includes(selectedAudioId)));
 
   const kshanRag = evaluateKshanStorageRag(
     kshanManifest?.flashUsedBytes ?? 0,
@@ -2036,11 +2166,94 @@ export const SaarApp: React.FC = () => {
   const authProfile = yantraAuth.getSession() as AuthUserProfile | null;
   const activeWorkspace = yantraRegistry.getActiveWorkspace();
 
-  async function handleTranslateArtifact(
-    stage: FolioSheet,
-    sourceTitle: string,
-    text: string,
-    audioId?: string
+  const enabledLanguages = languageRoster.filter((l) => l.enabled);
+  const recipientTargetLanguages = enabledLanguages.filter(
+    (l) => !l.code.toLowerCase().startsWith('en')
+  );
+
+  function updateLanguageRosterState(next: SaarLanguageConfig[]) {
+    setLanguageRoster(next);
+    saveLanguageRoster(next);
+  }
+
+  function handleToggleLanguageEnabled(code: string) {
+    const next = languageRoster.map((l) =>
+      l.code === code ? { ...l, enabled: !l.enabled } : l
+    );
+    updateLanguageRosterState(next);
+  }
+
+  function handleRemoveCustomLanguage(code: string) {
+    const next = languageRoster.filter((l) => l.code !== code);
+    updateLanguageRosterState(next);
+    if (languageHint === code) setLanguageHint('auto');
+  }
+
+  function handleAddCustomLanguage() {
+    const label = newLangLabel.trim();
+    const code = newLangCode.trim();
+    if (!label || !code) {
+      setStatusNote('Error: Enter both a Language Name and BCP-47 code (e.g., Korean / ko-KR).');
+      return;
+    }
+    if (languageRoster.some((l) => l.code.toLowerCase() === code.toLowerCase())) {
+      setStatusNote(`Error: Language code "${code}" is already in your list.`);
+      return;
+    }
+    const prefix = code.toLowerCase().split('-')[0];
+    const entry: SaarLanguageConfig = {
+      code,
+      label,
+      nativeName: label,
+      scriptName: `${label} script`,
+      group: newLangGroup,
+      enabled: true,
+      sarvamSupported: SARVAM_SUPPORTED_PREFIXES.has(prefix),
+      custom: true
+    };
+    updateLanguageRosterState([...languageRoster, entry]);
+    setNewLangLabel('');
+    setNewLangCode('');
+    setStatusNote(`ADDED LANGUAGE "${label}" (${code}).`);
+  }
+
+  function handleResetLanguageRoster() {
+    const defaults = DEFAULT_SAAR_LANGUAGES.map((l) => ({ ...l }));
+    updateLanguageRosterState(defaults);
+    setStatusNote('RESTORED DEFAULT LANGUAGE ROSTER.');
+  }
+
+  async function handleRemoveLinkedTranslation(
+    stage: 'shruti' | 'smaran',
+    artifactId: string,
+    langCode: string
+  ) {
+    if (stage === 'shruti') {
+      const nextShrutis = vault.shrutis.map((s) => {
+        if (s.id !== artifactId || !s.translations) return s;
+        const copy = { ...s.translations };
+        delete copy[langCode];
+        return { ...s, translations: copy };
+      });
+      setActiveLangViewByArtifact((prev) => ({ ...prev, [artifactId]: 'original' }));
+      await persist({ ...vault, shrutis: nextShrutis }, 'REMOVED LINKED TRANSLATION.');
+    } else {
+      const nextSmarans = vault.smarans.map((s) => {
+        if (s.id !== artifactId || !s.translations) return s;
+        const copy = { ...s.translations };
+        delete copy[langCode];
+        return { ...s, translations: copy };
+      });
+      setActiveLangViewByArtifact((prev) => ({ ...prev, [artifactId]: 'original' }));
+      await persist({ ...vault, smarans: nextSmarans }, 'REMOVED LINKED TRANSLATION.');
+    }
+  }
+
+  async function handleTranslateLinkedArtifact(
+    stage: 'shruti' | 'smaran',
+    artifactId: string,
+    sourceText: string,
+    targetLang: SaarLanguageConfig
   ) {
     setOpenMenuId(null);
     if (isProcessing) return;
@@ -2048,26 +2261,60 @@ export const SaarApp: React.FC = () => {
       openKeyVaultUnlockPrompt('Unlock your Ecosystem Key Vault to translate this artifact.');
       return;
     }
-    const selectedLangObj =
-      TRANSLATE_LANGUAGES.find((l) => l.code === targetTranslateLang) || TRANSLATE_LANGUAGES[0];
-    const lang = selectedLangObj.label;
 
+    const lang = targetLang.label;
     const translationModels = getModelsForSaarStage('04_translation');
-    const translationModelId = translationModels[0]?.id || activeSmaranModelId;
-    const trCheck = yantraRegistry.isModelRunnable(translationModelId);
-    if (!translationModelId || !trCheck.ok) {
+    const canUseSarvamForLang = isSarvamSupportedLang(targetLang);
+
+    const sarvamCandidate = translationModels.find(
+      (m) =>
+        (m.labId === 'sarvam' ||
+          m.id.toLowerCase().includes('sarvam') ||
+          m.id.toLowerCase().includes('mayura')) &&
+        yantraRegistry.isModelRunnable(m.id).ok
+    );
+    const llmCandidate =
+      translationModels.find(
+        (m) =>
+          m.labId !== 'sarvam' &&
+          !m.id.toLowerCase().includes('sarvam') &&
+          !m.id.toLowerCase().includes('mayura') &&
+          yantraRegistry.isModelRunnable(m.id).ok
+      ) ||
+      (activeSmaranModelId && yantraRegistry.isModelRunnable(activeSmaranModelId).ok
+        ? yantraRegistry.getModel(activeSmaranModelId)
+        : undefined);
+
+    // Smart routing:
+    // - English & 22 Indian languages -> prefer keyed Sarvam Translate if available (fast & deterministic), else LLM
+    // - International languages (French, German, Spanish, Mandarin, Japanese, etc.) -> route directly to keyed LLM
+    const chosenModel = canUseSarvamForLang
+      ? sarvamCandidate || llmCandidate
+      : llmCandidate;
+
+    if (!chosenModel) {
       setStatusNote(
-        `Error: ${trCheck.message || 'No keyed translation model available. Open Keys first.'}`
+        canUseSarvamForLang
+          ? 'Error: No keyed translation model available. Open Keys first.'
+          : `Error: ${lang} requires an LLM model (Gemini / SubQ / OpenRouter) with an API key in Keys.`
       );
       return;
     }
+
+    const translationModelId = chosenModel.id;
+    const isDedicatedSarvam =
+      chosenModel.labId === 'sarvam' ||
+      translationModelId.toLowerCase().includes('sarvam') ||
+      translationModelId.toLowerCase().includes('mayura');
+    const isOpenRouterModel =
+      chosenModel.labId === 'openrouter' || translationModelId.toLowerCase().includes('openrouter');
 
     const controller = new AbortController();
     processAbortRef.current = controller;
     setIsProcessing(true);
     try {
       setStatusNote(
-        `TRANSLATING (${languageHint === 'auto' ? 'AUTO' : languageHint} → ${lang.toUpperCase()})...`
+        `TRANSLATING ${stage.toUpperCase()} → ${lang.toUpperCase()} via ${chosenModel.label}...`
       );
       const onMetaUpdate = (meta: ModelExecutionMeta) => {
         if (meta.displayLabel) {
@@ -2076,139 +2323,134 @@ export const SaarApp: React.FC = () => {
         }
       };
 
-      const isDedicatedSarvam =
-        translationModelId.toLowerCase().includes('sarvam') ||
-        translationModelId.toLowerCase().includes('mayura');
+      const strictSystemPrompt = buildStrictTranslationPrompt(targetLang);
 
-      const strictSystemPrompt = [
-        `You are an expert Indian-language translator.`,
-        selectedLangObj.strictRule,
-        `Preserve the exact meaning, Markdown formatting, headings, bullet points, and speaker labels.`,
-        `Output ONLY the translated text in ${selectedLangObj.label} (${selectedLangObj.nativeName}) with zero preamble or commentary.`
-      ].join(' ');
+      const runLlmWithOptionalTimeout = async (modelIdToRun: string, sysPrompt: string) => {
+        if (!isOpenRouterModel) {
+          return runSaarGenerateWithMeta(
+            modelIdToRun,
+            sysPrompt,
+            sourceText,
+            controller.signal,
+            onMetaUpdate
+          );
+        }
+        const guarded = createLinkedTimeoutSignal(controller.signal, OPENROUTER_TIMEOUT_MS);
+        try {
+          return await runSaarGenerateWithMeta(
+            modelIdToRun,
+            sysPrompt,
+            sourceText,
+            guarded.signal,
+            onMetaUpdate
+          );
+        } catch (err) {
+          if (guarded.didTimeout() && !controller.signal.aborted) {
+            throw new Error(
+              `OpenRouter timed out after ${Math.round(OPENROUTER_TIMEOUT_MS / 1000)}s — tap again to retry or use Sarvam / Gemini.`
+            );
+          }
+          throw err;
+        } finally {
+          guarded.cleanup();
+        }
+      };
 
       let trResult = isDedicatedSarvam
         ? await translateSaarTextWithMeta(
-            text,
-            selectedLangObj.code,
+            sourceText,
+            targetLang.code,
             translationModelId,
-            languageHint,
+            stage === 'smaran' ? 'en-IN' : languageHint,
             controller.signal,
             onMetaUpdate
           )
-        : await runSaarGenerateWithMeta(
-            translationModelId,
-            strictSystemPrompt,
-            text,
-            controller.signal,
-            onMetaUpdate
-          );
+        : await runLlmWithOptionalTimeout(translationModelId, strictSystemPrompt);
       if (controller.signal.aborted) return;
 
-      // Unicode script verification guard: catches models that drift (e.g., Marathi/Devanagari when Gujarati was requested)
-      let scriptCheck = verifyTranslationScript(trResult.text, selectedLangObj);
+      // Client-side Unicode script verification guard
+      let scriptCheck = verifyTranslationScript(trResult.text, targetLang);
       if (!scriptCheck.ok) {
-        const sarvamFallback = translationModels.find(
-          (m) =>
-            m.id !== translationModelId &&
-            (m.labId === 'sarvam' ||
-              m.id.toLowerCase().includes('sarvam') ||
-              m.id.toLowerCase().includes('mayura')) &&
-            yantraRegistry.isModelRunnable(m.id).ok
-        );
-
-        if (sarvamFallback) {
+        if (canUseSarvamForLang && sarvamCandidate && sarvamCandidate.id !== translationModelId) {
           setStatusNote(
-            `SCRIPT MISMATCH DETECTED — Retrying ${lang.toUpperCase()} via ${sarvamFallback.label}...`
+            `SCRIPT MISMATCH — Retrying ${lang.toUpperCase()} via ${sarvamCandidate.label}...`
           );
           trResult = await translateSaarTextWithMeta(
-            text,
-            selectedLangObj.code,
-            sarvamFallback.id,
-            languageHint,
+            sourceText,
+            targetLang.code,
+            sarvamCandidate.id,
+            stage === 'smaran' ? 'en-IN' : languageHint,
             controller.signal,
             onMetaUpdate
           );
           if (controller.signal.aborted) return;
-          scriptCheck = verifyTranslationScript(trResult.text, selectedLangObj);
-        } else {
+          scriptCheck = verifyTranslationScript(trResult.text, targetLang);
+        } else if (!isDedicatedSarvam) {
           setStatusNote(
-            `SCRIPT MISMATCH DETECTED — Retrying strictly in ${selectedLangObj.scriptName}...`
+            `SCRIPT MISMATCH — Retrying strictly in ${targetLang.scriptName}...`
           );
-          const retryPrompt = `${strictSystemPrompt} CRITICAL: Your previous attempt used the wrong script. Every non-English word MUST be written strictly in ${selectedLangObj.scriptName} (${selectedLangObj.nativeName}).`;
-          trResult = await runSaarGenerateWithMeta(
-            translationModelId,
-            retryPrompt,
-            text,
-            controller.signal,
-            onMetaUpdate
-          );
+          const retryPrompt = `${strictSystemPrompt} CRITICAL: Your previous attempt used the wrong script. Every word MUST be written strictly in ${targetLang.scriptName} (${targetLang.nativeName}).`;
+          trResult = await runLlmWithOptionalTimeout(translationModelId, retryPrompt);
           if (controller.signal.aborted) return;
-          scriptCheck = verifyTranslationScript(trResult.text, selectedLangObj);
+          scriptCheck = verifyTranslationScript(trResult.text, targetLang);
         }
 
         if (!scriptCheck.ok) {
           throw new Error(
-            `${scriptCheck.reason} Try switching Translation model to Sarvam Translate in Keys.`
+            `${scriptCheck.reason} Try again or pick a different model in Keys.`
           );
         }
       }
 
-      const translated = trResult.text;
       const trDisplayLabel = trResult.meta.displayLabel || translationModelId;
       setLastResolvedLcdLabel(trDisplayLabel);
       setLastManthanLcdLabel(trDisplayLabel);
       const viaSuffix = trResult.meta.isOpenRouter ? ` via ${trDisplayLabel}` : '';
-      const trModelFields = {
+
+      const linkedEntry: ArtifactTranslationEntry = {
+        langCode: targetLang.code,
+        label: lang,
+        text: trResult.text,
         requestedModelId: trResult.meta.requestedModelId,
         resolvedModel: trResult.meta.resolvedModel,
         isOpenRouter: trResult.meta.isOpenRouter,
         modelDisplayLabel: trDisplayLabel,
+        createdAtIso: new Date().toISOString()
       };
 
-      if (stage === 'shruti' && audioId) {
-        const nextShruti = {
-          id: `shr_tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          audioId,
-          engineUsed: `${sourceTitle} · ${lang}`,
-          transcript: translated,
-          ...trModelFields,
-          createdAtIso: new Date().toISOString(),
-          createdAt: new Date().toISOString()
-        } as unknown as ShrutiArtifact;
-        await persist(
-          { ...vault, shrutis: [nextShruti, ...vault.shrutis] },
-          `TRANSLATED SHRUTI INTO ${lang.toUpperCase()}${viaSuffix}.`
+      if (stage === 'shruti') {
+        const nextShrutis = vault.shrutis.map((s) =>
+          s.id === artifactId
+            ? {
+                ...s,
+                translations: {
+                  ...(s.translations || {}),
+                  [targetLang.code]: linkedEntry
+                }
+              }
+            : s
         );
-      } else if (stage === 'smaran' && audioId) {
-        const nextSmaran = {
-          id: `smr_tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          audioId,
-          shrutiId: '',
-          posture: 'swayam',
-          title: `${sourceTitle} · ${lang}`,
-          summary: translated,
-          ...trModelFields,
-          createdAtIso: new Date().toISOString(),
-          createdAt: new Date().toISOString()
-        } as unknown as SmaranArtifact;
+        setActiveLangViewByArtifact((prev) => ({ ...prev, [artifactId]: targetLang.code }));
         await persist(
-          { ...vault, smarans: [nextSmaran, ...vault.smarans] },
-          `TRANSLATED SMARAN INTO ${lang.toUpperCase()}${viaSuffix}.`
+          { ...vault, shrutis: nextShrutis },
+          `LINKED ${lang.toUpperCase()} TRANSLATION TO SHRUTI${viaSuffix}.`
         );
       } else {
-        const nextMannan = {
-          id: `mnn_tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          title: `${sourceTitle} · ${lang}`,
-          bodyMarkdown: translated,
-          sourceAudioIds: audioId ? [audioId] : [],
-          ...trModelFields,
-          updatedAtIso: new Date().toISOString(),
-          createdAt: new Date().toISOString()
-        } as unknown as MannanSynthesis;
+        const nextSmarans = vault.smarans.map((s) =>
+          s.id === artifactId
+            ? {
+                ...s,
+                translations: {
+                  ...(s.translations || {}),
+                  [targetLang.code]: linkedEntry
+                }
+              }
+            : s
+        );
+        setActiveLangViewByArtifact((prev) => ({ ...prev, [artifactId]: targetLang.code }));
         await persist(
-          { ...vault, mannans: [nextMannan, ...vault.mannans] },
-          `TRANSLATED MANNAN INTO ${lang.toUpperCase()}${viaSuffix}.`
+          { ...vault, smarans: nextSmarans },
+          `LINKED ${lang.toUpperCase()} TRANSLATION TO SMARAN${viaSuffix}.`
         );
       }
     } catch (err) {
@@ -2223,6 +2465,36 @@ export const SaarApp: React.FC = () => {
       }
       setIsProcessing(false);
     }
+  }
+
+  function renderTranslateDropdown(
+    menuKey: string,
+    stage: 'shruti' | 'smaran',
+    artifactId: string,
+    sourceText: string
+  ) {
+    if (openMenuId !== menuKey) return null;
+    return (
+      <div className="saar-menu" onClick={(e) => e.stopPropagation()}>
+        {recipientTargetLanguages.length === 0 ? (
+          <div style={{ padding: '8px 10px', fontSize: 13, color: 'var(--ink-muted)' }}>
+            Enable languages in Keys → Languages.
+          </div>
+        ) : (
+          recipientTargetLanguages.map((lang) => (
+            <button
+              key={lang.code}
+              className="saar-menu-item"
+              disabled={isProcessing}
+              onClick={() => void handleTranslateLinkedArtifact(stage, artifactId, sourceText, lang)}
+            >
+              <span>{lang.label}</span>
+              <small>{lang.nativeName !== lang.label ? lang.nativeName : lang.code}</small>
+            </button>
+          ))
+        )}
+      </div>
+    );
   }
 
   function renderExportMenu(
@@ -2274,21 +2546,110 @@ export const SaarApp: React.FC = () => {
     );
   }
 
+  const englishLangSpec: SaarLanguageConfig =
+    languageRoster.find((l) => l.code.toLowerCase().startsWith('en')) ||
+    DEFAULT_SAAR_LANGUAGES[0];
+
   const shrutiFolioRuns: FolioRunItem[] = activeAudio
     ? audioShrutis.map((sh) => {
         const expKey = `exp_sh_${sh.id}`;
+        const trKey = `tr_sh_${sh.id}`;
         const moreKey = `more_sh_${sh.id}`;
-        const resolvedText = resolveShrutiTranscript(sh);
+        const originalText = resolveShrutiTranscript(sh);
+        const linkedMap = sh.translations || {};
+        const linkedEntries = Object.values(linkedMap);
+        const activeViewKey = activeLangViewByArtifact[sh.id] || 'original';
+        const activeTranslation = activeViewKey !== 'original' ? linkedMap[activeViewKey] : undefined;
+        const displayedText = activeTranslation ? activeTranslation.text : originalText;
+        const displayedModelBadge = activeTranslation
+          ? activeTranslation.modelDisplayLabel
+          : sh.modelDisplayLabel;
+        const displayedIsOr = activeTranslation
+          ? Boolean(activeTranslation.isOpenRouter)
+          : Boolean(sh.isOpenRouter);
+        const exportBaseTitle = activeTranslation
+          ? `Shruti_${activeAudio.title}_${activeTranslation.label}`
+          : `Shruti_${sh.engineUsed}_${activeAudio.title}`;
+
         const speakers = extractSpeakersFromTranscript(sh.transcript);
         const speakerMap = (sh as DiarizedShrutiArtifact).speakerMap || {};
+
         return {
           id: sh.id,
           label: sh.engineUsed,
-          text: resolvedText,
-          modelBadge: sh.modelDisplayLabel,
-          isOpenRouter: Boolean(sh.isOpenRouter),
+          text: displayedText,
+          modelBadge: displayedModelBadge,
+          isOpenRouter: displayedIsOr,
+          subBar:
+            linkedEntries.length > 0 ? (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  flexWrap: 'wrap',
+                  padding: '6px 0 4px',
+                  borderBottom: '1px solid var(--paper-border)',
+                  marginBottom: 8
+                }}
+                aria-label="Linked script translations"
+              >
+                <span
+                  style={{
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 9.5,
+                    color: 'var(--ink-muted)',
+                    letterSpacing: '0.06em'
+                  }}
+                >
+                  SCRIPT:
+                </span>
+                <button
+                  type="button"
+                  className={`saar-tag ${!activeTranslation ? 'is-active' : ''}`}
+                  onClick={() =>
+                    setActiveLangViewByArtifact((prev) => ({ ...prev, [sh.id]: 'original' }))
+                  }
+                >
+                  Original
+                </button>
+                {linkedEntries.map((tr) => (
+                  <span
+                    key={tr.langCode}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}
+                  >
+                    <button
+                      type="button"
+                      className={`saar-tag ${
+                        activeTranslation?.langCode === tr.langCode ? 'is-active' : ''
+                      }`}
+                      onClick={() =>
+                        setActiveLangViewByArtifact((prev) => ({
+                          ...prev,
+                          [sh.id]: tr.langCode
+                        }))
+                      }
+                      title={`Linked ${tr.label} translation of original Shruti`}
+                    >
+                      {tr.label}
+                    </button>
+                    <button
+                      type="button"
+                      className="saar-btn saar-btn-sm saar-btn-ghost"
+                      style={{ padding: '0 4px', fontSize: 11, minHeight: 'auto' }}
+                      onClick={() =>
+                        void handleRemoveLinkedTranslation('shruti', sh.id, tr.langCode)
+                      }
+                      title={`Remove ${tr.label} translation`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : undefined,
           speakerRoster:
-            speakers.length > 0 ? (
+            !activeTranslation && speakers.length > 0 ? (
               <div className="saar-speaker-bar" aria-label="Samwad Speakers">
                 <span className="saar-speaker-label">Speakers:</span>
                 {speakers.map((sp) => {
@@ -2310,16 +2671,46 @@ export const SaarApp: React.FC = () => {
             ) : undefined,
           actions: (
             <>
-              <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Shruti', resolvedText)}>
+              <button
+                className="saar-btn saar-btn-sm"
+                onClick={() =>
+                  handleCopyText(
+                    activeTranslation ? `Shruti (${activeTranslation.label})` : 'Shruti',
+                    displayedText
+                  )
+                }
+              >
                 Copy
               </button>
               <button
                 className="saar-btn saar-btn-sm"
                 disabled={isProcessing}
-                onClick={() => handleTranslateArtifact('shruti', sh.engineUsed, resolvedText, activeAudio.id)}
+                onClick={() =>
+                  void handleTranslateLinkedArtifact(
+                    'shruti',
+                    sh.id,
+                    originalText,
+                    englishLangSpec
+                  )
+                }
+                title="Translate original script to English (linked to original)"
               >
-                Translate
+                To English
               </button>
+              <div className="saar-menu-wrap">
+                <button
+                  className="saar-btn saar-btn-sm"
+                  disabled={isProcessing}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOpenMenuId(openMenuId === trKey ? null : trKey);
+                  }}
+                  title="Translate original script into another recipient language"
+                >
+                  Translate ▾
+                </button>
+                {renderTranslateDropdown(trKey, 'shruti', sh.id, originalText)}
+              </div>
               <div className="saar-menu-wrap">
                 <button
                   className="saar-btn saar-btn-sm"
@@ -2332,10 +2723,10 @@ export const SaarApp: React.FC = () => {
                 </button>
                 {renderExportMenu(
                   expKey,
-                  `Shruti_${sh.engineUsed}_${activeAudio.title}`,
-                  resolvedText,
+                  exportBaseTitle,
+                  displayedText,
                   'shruti',
-                  sh.modelDisplayLabel
+                  displayedModelBadge
                 )}
               </div>
               <div className="saar-menu-wrap">
@@ -2355,7 +2746,7 @@ export const SaarApp: React.FC = () => {
                       onClick={() => handleRunSmaranFromShruti(sh, activeAudio)}
                       disabled={isProcessing}
                     >
-                      <span>+ Run Smaran</span>
+                      <span>+ Run Smaran (English)</span>
                     </button>
                     <button className="saar-menu-item" onClick={() => handleRenameShruti(sh)}>
                       <span>Rename Label</span>
@@ -2374,25 +2765,127 @@ export const SaarApp: React.FC = () => {
 
   const smaranFolioRuns: FolioRunItem[] = audioSmarans.map((sm) => {
     const expKey = `exp_sm_${sm.id}`;
+    const trKey = `tr_sm_${sm.id}`;
     const moreKey = `more_sm_${sm.id}`;
+    const linkedMap = sm.translations || {};
+    const linkedEntries = Object.values(linkedMap);
+    const activeViewKey = activeLangViewByArtifact[sm.id] || 'original';
+    const activeTranslation = activeViewKey !== 'original' ? linkedMap[activeViewKey] : undefined;
+    const displayedText = activeTranslation ? activeTranslation.text : sm.summary;
+    const displayedModelBadge = activeTranslation
+      ? activeTranslation.modelDisplayLabel
+      : sm.modelDisplayLabel;
+    const displayedIsOr = activeTranslation
+      ? Boolean(activeTranslation.isOpenRouter)
+      : Boolean(sm.isOpenRouter);
+    const exportBaseTitle = activeTranslation
+      ? `${sm.title} · ${activeTranslation.label}`
+      : sm.title;
+    const parentShruti = vault.shrutis.find((s) => s.id === sm.shrutiId);
+
     return {
       id: sm.id,
       label: sm.title,
-      text: sm.summary,
-      modelBadge: sm.modelDisplayLabel,
-      isOpenRouter: Boolean(sm.isOpenRouter),
+      text: displayedText,
+      modelBadge: displayedModelBadge,
+      isOpenRouter: displayedIsOr,
+      subBar: (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 6,
+            flexWrap: 'wrap',
+            padding: '5px 0 4px',
+            borderBottom: '1px solid var(--paper-border)',
+            marginBottom: 8
+          }}
+        >
+          <span
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: 9.5,
+              color: 'var(--ink-muted)',
+              letterSpacing: '0.05em'
+            }}
+          >
+            ENGLISH · LINKED TO {parentShruti ? parentShruti.engineUsed.toUpperCase() : 'ORIGINAL TAPE'}
+          </span>
+          {linkedEntries.length > 0 && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`saar-tag ${!activeTranslation ? 'is-active' : ''}`}
+                onClick={() =>
+                  setActiveLangViewByArtifact((prev) => ({ ...prev, [sm.id]: 'original' }))
+                }
+              >
+                English
+              </button>
+              {linkedEntries.map((tr) => (
+                <span
+                  key={tr.langCode}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}
+                >
+                  <button
+                    type="button"
+                    className={`saar-tag ${
+                      activeTranslation?.langCode === tr.langCode ? 'is-active' : ''
+                    }`}
+                    onClick={() =>
+                      setActiveLangViewByArtifact((prev) => ({
+                        ...prev,
+                        [sm.id]: tr.langCode
+                      }))
+                    }
+                  >
+                    {tr.label}
+                  </button>
+                  <button
+                    type="button"
+                    className="saar-btn saar-btn-sm saar-btn-ghost"
+                    style={{ padding: '0 4px', fontSize: 11, minHeight: 'auto' }}
+                    onClick={() =>
+                      void handleRemoveLinkedTranslation('smaran', sm.id, tr.langCode)
+                    }
+                    title={`Remove ${tr.label} translation`}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      ),
       actions: (
         <>
-          <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Smaran', sm.summary)}>
-            Copy
-          </button>
           <button
             className="saar-btn saar-btn-sm"
-            disabled={isProcessing}
-            onClick={() => handleTranslateArtifact('smaran', sm.title, sm.summary, sm.audioId)}
+            onClick={() =>
+              handleCopyText(
+                activeTranslation ? `Smaran (${activeTranslation.label})` : 'Smaran',
+                displayedText
+              )
+            }
           >
-            Translate
+            Copy
           </button>
+          <div className="saar-menu-wrap">
+            <button
+              className="saar-btn saar-btn-sm"
+              disabled={isProcessing}
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenMenuId(openMenuId === trKey ? null : trKey);
+              }}
+              title="Optional record-keeping translation linked to this English Smaran"
+            >
+              Translate ▾
+            </button>
+            {renderTranslateDropdown(trKey, 'smaran', sm.id, sm.summary)}
+          </div>
           <div className="saar-menu-wrap">
             <button
               className="saar-btn saar-btn-sm"
@@ -2403,7 +2896,13 @@ export const SaarApp: React.FC = () => {
             >
               Export ▾
             </button>
-            {renderExportMenu(expKey, sm.title, sm.summary, 'smaran', sm.modelDisplayLabel)}
+            {renderExportMenu(
+              expKey,
+              exportBaseTitle,
+              displayedText,
+              'smaran',
+              displayedModelBadge
+            )}
           </div>
           <div className="saar-menu-wrap">
             <button
@@ -2431,6 +2930,7 @@ export const SaarApp: React.FC = () => {
     };
   });
 
+  // Tape-level Mannan: strictly English, linked to parent tape/Shruti/Smaran (no translation button)
   const mannanFolioRuns: FolioRunItem[] = audioMannans.map((mn) => {
     const expKey = `exp_mn_v_${mn.id}`;
     return {
@@ -2439,17 +2939,25 @@ export const SaarApp: React.FC = () => {
       text: mn.bodyMarkdown,
       modelBadge: mn.modelDisplayLabel,
       isOpenRouter: Boolean(mn.isOpenRouter),
+      subBar: (
+        <div
+          style={{
+            fontFamily: 'var(--font-mono)',
+            fontSize: 9.5,
+            color: 'var(--ink-muted)',
+            letterSpacing: '0.05em',
+            padding: '4px 0 6px',
+            borderBottom: '1px solid var(--paper-border)',
+            marginBottom: 8
+          }}
+        >
+          ENGLISH · LINKED TO {activeAudio?.title?.toUpperCase() || 'ORIGINAL TAPE'}
+        </div>
+      ),
       actions: (
         <>
           <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Mannan', mn.bodyMarkdown)}>
             Copy
-          </button>
-          <button
-            className="saar-btn saar-btn-sm"
-            disabled={isProcessing}
-            onClick={() => handleTranslateArtifact('mannan', mn.title, mn.bodyMarkdown, activeAudio?.id)}
-          >
-            Translate
           </button>
           <div className="saar-menu-wrap">
             <button
@@ -2468,26 +2976,38 @@ export const SaarApp: React.FC = () => {
     };
   });
 
+  // Manthan Syntheses: strictly English, stands free (no translation button)
   const manthanFolioRuns: FolioRunItem[] = vault.mannans.map((m) => {
     const expKey = `exp_mn_${m.id}`;
     const moreKey = `more_mn_${m.id}`;
+    const isTapeLinked = m.kind === 'mannan' || Boolean(m.audioId);
     return {
       id: m.id,
       label: m.title,
       text: m.bodyMarkdown,
       modelBadge: m.modelDisplayLabel,
       isOpenRouter: Boolean(m.isOpenRouter),
+      subBar: (
+        <div
+          style={{
+            fontFamily: 'var(--font-mono)',
+            fontSize: 9.5,
+            color: 'var(--ink-muted)',
+            letterSpacing: '0.05em',
+            padding: '4px 0 6px',
+            borderBottom: '1px solid var(--paper-border)',
+            marginBottom: 8
+          }}
+        >
+          {isTapeLinked
+            ? 'ENGLISH · TAPE MANNAN (LINKED TO SOURCE TAPE)'
+            : 'ENGLISH · MANTHAN (FREE-STANDING SYNTHESIS)'}
+        </div>
+      ),
       actions: (
         <>
           <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Mannan', m.bodyMarkdown)}>
             Copy
-          </button>
-          <button
-            className="saar-btn saar-btn-sm"
-            disabled={isProcessing}
-            onClick={() => handleTranslateArtifact('mannan', m.title, m.bodyMarkdown)}
-          >
-            Translate
           </button>
           <div className="saar-menu-wrap">
             <button
@@ -2944,23 +3464,7 @@ export const SaarApp: React.FC = () => {
                     onChange={(e) => setLanguageHint(e.target.value)}
                   >
                     <option value="auto">Auto / Hinglish</option>
-                    <option value="en-IN">English (IN)</option>
-                    <option value="hi-IN">Hindi</option>
-                    <option value="mr-IN">Marathi</option>
-                    <option value="ta-IN">Tamil</option>
-                    <option value="te-IN">Telugu</option>
-                    <option value="bn-IN">Bengali</option>
-                  </select>
-                </label>
-
-                <label style={{ minWidth: 0, maxWidth: '100%' }}>
-                  TRANSLATE TO:{' '}
-                  <select
-                    className="saar-inline-select"
-                    value={targetTranslateLang}
-                    onChange={(e) => setTargetTranslateLang(e.target.value)}
-                  >
-                    {TRANSLATE_LANGUAGES.map((l) => (
+                    {enabledLanguages.map((l) => (
                       <option key={l.code} value={l.code}>
                         {l.label}
                       </option>
@@ -3789,6 +4293,170 @@ export const SaarApp: React.FC = () => {
                 )
               }
             />
+          </div>
+
+          <div
+            style={{
+              marginBottom: 20,
+              padding: 16,
+              borderRadius: 10,
+              background: 'var(--chassis-bg)',
+              border: '1px solid var(--deck-border)',
+              display: 'grid',
+              gap: 12
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap'
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontFamily: 'var(--font-serif)', fontSize: 20 }}>
+                  Languages ({enabledLanguages.length} Active)
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: 13.5, color: 'var(--ink-muted)' }}>
+                  Controls capture hints and the Folio <strong>Translate ▾</strong> menu. Shruti
+                  preserves original script (codemix); Smaran, Mannan &amp; Manthan stay in English.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="saar-btn saar-btn-sm saar-btn-ghost"
+                onClick={handleResetLanguageRoster}
+              >
+                Reset Defaults
+              </button>
+            </div>
+
+            {(['primary', 'indic', 'international'] as LanguageGroup[]).map((grp) => {
+              const items = languageRoster.filter((l) => l.group === grp);
+              if (items.length === 0) return null;
+              const heading =
+                grp === 'primary'
+                  ? 'PRIMARY'
+                  : grp === 'indic'
+                  ? 'REGIONAL INDIC'
+                  : 'INTERNATIONAL';
+              return (
+                <div key={grp} style={{ display: 'grid', gap: 6 }}>
+                  <div
+                    style={{
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: 10,
+                      letterSpacing: '0.08em',
+                      color: 'var(--wood)'
+                    }}
+                  >
+                    {heading}
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {items.map((lang) => (
+                      <span
+                        key={lang.code}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '4px 9px',
+                          borderRadius: 7,
+                          background: lang.enabled ? 'var(--paper-bg)' : 'transparent',
+                          border: lang.enabled
+                            ? '1px solid var(--agni-vermilion)'
+                            : '1px solid var(--paper-border)',
+                          fontSize: 14,
+                          opacity: lang.enabled ? 1 : 0.65
+                        }}
+                      >
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={lang.enabled}
+                            onChange={() => handleToggleLanguageEnabled(lang.code)}
+                            style={{ accentColor: 'var(--agni-vermilion)' }}
+                          />
+                          <span>{lang.label}</span>
+                          <span
+                            style={{
+                              fontFamily: 'var(--font-mono)',
+                              fontSize: 9.5,
+                              color: 'var(--ink-muted)'
+                            }}
+                          >
+                            {lang.code}
+                          </span>
+                        </label>
+                        {lang.custom && (
+                          <button
+                            type="button"
+                            className="saar-btn saar-btn-sm saar-btn-ghost"
+                            style={{ padding: '0 3px', fontSize: 11, minHeight: 'auto' }}
+                            onClick={() => handleRemoveCustomLanguage(lang.code)}
+                            title={`Remove ${lang.label}`}
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 110px 130px auto',
+                gap: 6,
+                paddingTop: 8,
+                borderTop: '1px solid var(--paper-border)',
+                alignItems: 'center'
+              }}
+            >
+              <input
+                type="text"
+                className="saar-input"
+                value={newLangLabel}
+                onChange={(e) => setNewLangLabel(e.target.value)}
+                placeholder="Add language (e.g. Korean)"
+              />
+              <input
+                type="text"
+                className="saar-input"
+                value={newLangCode}
+                onChange={(e) => setNewLangCode(e.target.value)}
+                placeholder="ko-KR"
+                style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}
+              />
+              <select
+                className="saar-input"
+                value={newLangGroup}
+                onChange={(e) => setNewLangGroup(e.target.value as LanguageGroup)}
+                style={{ fontSize: 13.5 }}
+              >
+                <option value="indic">Indic</option>
+                <option value="international">International</option>
+              </select>
+              <button
+                type="button"
+                className="saar-btn saar-btn-sm"
+                onClick={handleAddCustomLanguage}
+              >
+                + Add
+              </button>
+            </div>
           </div>
 
           <div className="saar-rag-card">
