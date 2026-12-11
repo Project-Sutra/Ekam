@@ -67,6 +67,31 @@ export interface ArtifactModelMeta {
   modelDisplayLabel?: string;
 }
 
+/**
+ * Linked translation stored directly inside its parent Shruti or Smaran artifact
+ * so lineage to the original speech/script is never lost and Manthan stays uncluttered.
+ */
+export interface ArtifactTranslationEntry extends ArtifactModelMeta {
+  langCode: string;
+  label: string;
+  text: string;
+  createdAtIso: string;
+}
+
+export type LanguageGroup = 'primary' | 'indic' | 'international';
+
+export interface SaarLanguageConfig {
+  code: string;
+  label: string;
+  nativeName: string;
+  scriptName: string;
+  group: LanguageGroup;
+  enabled: boolean;
+  /** True when the language is natively supported by Sarvam Translate (English + 22 Indian languages) */
+  sarvamSupported?: boolean;
+  custom?: boolean;
+}
+
 export interface ShrutiArtifact extends ArtifactModelMeta {
   id: string;
   audioId: string;
@@ -75,6 +100,8 @@ export interface ShrutiArtifact extends ArtifactModelMeta {
   languageHint: string;
   transcript: string;
   createdAtIso: string;
+  /** Translations linked directly to this original Shruti script, keyed by BCP-47 langCode */
+  translations?: Record<string, ArtifactTranslationEntry>;
 }
 
 export interface SmaranArtifact extends ArtifactModelMeta {
@@ -84,19 +111,32 @@ export interface SmaranArtifact extends ArtifactModelMeta {
   tier: LadderTier;
   posture: PostureMode;
   title: string;
+  /** Canonical English reflection */
   summary: string;
   keyPoints: string[];
   wikiLinks: string[];
   createdAtIso: string;
+  /** Optional record-keeping translations linked to this English Smaran, keyed by BCP-47 langCode */
+  translations?: Record<string, ArtifactTranslationEntry>;
 }
 
 export interface MannanSynthesis extends ArtifactModelMeta {
   id: string;
   title: string;
   tier: LadderTier;
+  /**
+   * 'mannan' = tape-level digest bound to original tape/Shruti/Smaran (cascades on tape delete).
+   * 'manthan' = free-standing multi-source synthesis (never deleted when a tape is deleted).
+   */
+  kind?: 'mannan' | 'manthan';
+  /** Direct parent lineage for tape-level Mannan */
+  audioId?: string;
+  shrutiId?: string;
+  smaranId?: string;
   sourceAudioIds: string[];
   sourceSmaranIds: string[];
   sourcePdfIds: string[];
+  /** Canonical English synthesis */
   bodyMarkdown: string;
   updatedAtIso: string;
 }
