@@ -193,6 +193,7 @@ export const SaarApp: React.FC = () => {
   useEffect(() => {
     const syncGateFromAuth = () => {
       if (yantraAuth.isUnlocked()) {
+        void hydrateCloudSession();
         setEntryGate((prev) =>
           prev === 'auth'
             ? yantraRegistry.getActiveWorkspace()
@@ -210,6 +211,7 @@ export const SaarApp: React.FC = () => {
       const handleIncomingUrl = (url?: string) => {
         if (!url) return;
         if (yantraAuth.handleOAuthCallbackUrl(url)) {
+          void hydrateCloudSession();
           setEntryGate((prev) =>
             prev === 'auth'
               ? yantraRegistry.getActiveWorkspace()
@@ -287,6 +289,10 @@ export const SaarApp: React.FC = () => {
   const [selectedShrutiIds, setSelectedShrutiIds] = useState<string[]>([]);
   const [selectedSmaranIds, setSelectedSmaranIds] = useState<string[]>([]);
   const [selectedPdfIds, setSelectedPdfIds] = useState<string[]>([]);
+  const [isBulkSelectingTapes, setIsBulkSelectingTapes] = useState<boolean>(false);
+  const [selectedTapeIds, setSelectedTapeIds] = useState<string[]>([]);
+  const [isManagingMannans, setIsManagingMannans] = useState<boolean>(false);
+  const [selectedMannanIds, setSelectedMannanIds] = useState<string[]>([]);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [deleteTargetAudio, setDeleteTargetAudio] = useState<AudioRecordItem | null>(null);
   const [isFolioExpanded, setIsFolioExpanded] = useState<boolean>(false);
@@ -377,9 +383,9 @@ export const SaarApp: React.FC = () => {
       .fetchGlobalCatalog(true)
       .then(() => setRegistryTick((t) => t + 1))
       .catch(() => {});
-    // Sync plaintext Workspace Archive even before Key Vault is unlocked
-    if (yantraAuth.isUnlocked() && yantraRegistry.getActiveWorkspace()) {
-      void syncWorkspaceArchive();
+    // Sync cloud workspaces, auto-locate Key Vault in YantraVault, and sync Workspace Archive
+    if (yantraAuth.isUnlocked()) {
+      void hydrateCloudSession();
     }
     registerSaarPwaServiceWorker();
     probeKshanDevice(false).then((m) => setKshanManifest(m));
@@ -416,6 +422,22 @@ export const SaarApp: React.FC = () => {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [recState]);
+
+  async function hydrateCloudSession() {
+    try {
+      const provider = yantraAuth.getSession()?.provider;
+      if (provider === 'google' || provider === 'microsoft') {
+        await yantraRegistry.syncWorkspacesWithCloud?.().catch(() => {});
+        await yantraRegistry.autoDiscoverAndRegisterCloudVault?.().catch(() => {});
+        syncModelsFromVault();
+      }
+      if (yantraRegistry.getActiveWorkspace()) {
+        await syncWorkspaceArchive();
+      }
+    } catch {
+      // stay resilient offline
+    }
+  }
 
   async function syncWorkspaceArchive() {
     try {
@@ -481,9 +503,10 @@ export const SaarApp: React.FC = () => {
         appTitle="Saar"
         appSubtitle="SHRUTI · SMARAN · MANNAN"
         brandIcon={<SaarLogoMark size={42} customLogoUrl={customLogoUrl} />}
-        onAuthenticated={() =>
-          setEntryGate(yantraRegistry.getActiveWorkspace() ? 'app' : 'workspace')
-        }
+        onAuthenticated={() => {
+          void hydrateCloudSession();
+          setEntryGate(yantraRegistry.getActiveWorkspace() ? 'app' : 'workspace');
+        }}
         onContinueOffline={() => setEntryGate('app')}
       />
     );
@@ -498,8 +521,7 @@ export const SaarApp: React.FC = () => {
         appId="saar"
         brandIcon={<SaarLogoMark size={38} customLogoUrl={customLogoUrl} />}
         onWorkspaceReady={() => {
-          syncModelsFromVault();
-          void syncWorkspaceArchive();
+          void hydrateCloudSession();
           setEntryGate('app');
         }}
         onSwitchAccount={handleGracefulLogout}
@@ -812,7 +834,128 @@ export const SaarApp: React.FC = () => {
     if (targetMannanId === mannanId) {
       setTargetMannanId(next.mannans[0]?.id || '');
     }
+    setSelectedMannanIds((prev) => prev.filter((id) => id !== mannanId));
     await persist(next, 'DELETED MANNAN SYNTHESIS FROM WORKSPACE.');
+  }
+
+  async function handleBulkDeleteSelectedTapes() {
+    const targets = vault.audios.filter((a) => selectedTapeIds.includes(a.id));
+    if (targets.length === 0) return;
+    if (
+      !window.confirm(
+        `Delete ${targets.length} selected tape(s) and all linked Shruti/Smaran outputs permanently from this workspace?`
+      )
+    ) {
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const targetIdSet = new Set(targets.map((a) => a.id));
+    const nextDeletedIds: Record<string, string> = { ...(vault.deletedIds || {}) };
+
+    await Promise.all(
+      targets.map(async (audio) => {
+        if (audio.storagePath) {
+          await deleteAudioFileFromDisk(audio.storagePath);
+        }
+        await deleteAudioFromWorkspaceArchive(audio).catch(() => false);
+        for (const k of buildAudioTombstoneKeys(audio)) {
+          nextDeletedIds[k] = nowIso;
+        }
+      })
+    );
+
+    const removedShrutiIds = vault.shrutis
+      .filter((s) => targetIdSet.has(s.audioId))
+      .map((s) => s.id);
+    const removedSmaranIds = vault.smarans
+      .filter((s) => targetIdSet.has(s.audioId))
+      .map((s) => s.id);
+    for (const id of removedShrutiIds) nextDeletedIds[id] = nowIso;
+    for (const id of removedSmaranIds) nextDeletedIds[id] = nowIso;
+
+    const next: SaarVaultState = {
+      ...vault,
+      audios: vault.audios.filter((a) => !targetIdSet.has(a.id)),
+      shrutis: vault.shrutis.filter((s) => !targetIdSet.has(s.audioId)),
+      smarans: vault.smarans.filter((s) => !targetIdSet.has(s.audioId)),
+      deletedIds: nextDeletedIds
+    };
+
+    setSelectedTapeIds([]);
+    setIsBulkSelectingTapes(false);
+    if (targetIdSet.has(selectedAudioId)) {
+      setSelectedAudioId(next.audios[0]?.id || '');
+    }
+    setSelectedShrutiIds((prev) => prev.filter((id) => !removedShrutiIds.includes(id)));
+    setSelectedSmaranIds((prev) => prev.filter((id) => !removedSmaranIds.includes(id)));
+    await persist(next, `DELETED ${targets.length} TAPE(S) & LINKED OUTPUTS FROM WORKSPACE.`);
+  }
+
+  async function handleBulkDeleteManthanSources() {
+    const shrCount = selectedShrutiIds.length;
+    const smrCount = selectedSmaranIds.length;
+    const pdfCount = selectedPdfIds.length;
+    const total = shrCount + smrCount + pdfCount;
+    if (total === 0) return;
+    if (
+      !window.confirm(
+        `Delete ${total} selected item(s) (${shrCount} Shruti, ${smrCount} Smaran, ${pdfCount} PDF) permanently from this workspace?`
+      )
+    ) {
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const shrSet = new Set(selectedShrutiIds);
+    const smrSet = new Set(selectedSmaranIds);
+    const pdfSet = new Set(selectedPdfIds);
+    const nextDeletedIds: Record<string, string> = { ...(vault.deletedIds || {}) };
+    for (const id of shrSet) nextDeletedIds[id] = nowIso;
+    for (const id of smrSet) nextDeletedIds[id] = nowIso;
+    for (const id of pdfSet) nextDeletedIds[id] = nowIso;
+
+    const next: SaarVaultState = {
+      ...vault,
+      shrutis: vault.shrutis.filter((s) => !shrSet.has(s.id)),
+      smarans: vault.smarans.filter((s) => !smrSet.has(s.id)),
+      pdfs: vault.pdfs.filter((p) => !pdfSet.has(p.id)),
+      deletedIds: nextDeletedIds
+    };
+
+    setSelectedShrutiIds([]);
+    setSelectedSmaranIds([]);
+    setSelectedPdfIds([]);
+    await persist(next, `DELETED ${total} SELECTED MANTHAN SOURCE(S) FROM WORKSPACE.`);
+  }
+
+  async function handleBulkDeleteSelectedMannans() {
+    const targetSet = new Set(selectedMannanIds);
+    if (targetSet.size === 0) return;
+    if (
+      !window.confirm(
+        `Delete ${targetSet.size} selected Mannan synthesis(es) permanently from this workspace?`
+      )
+    ) {
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextDeletedIds: Record<string, string> = { ...(vault.deletedIds || {}) };
+    for (const id of targetSet) nextDeletedIds[id] = nowIso;
+
+    const next: SaarVaultState = {
+      ...vault,
+      mannans: vault.mannans.filter((m) => !targetSet.has(m.id)),
+      deletedIds: nextDeletedIds
+    };
+
+    setSelectedMannanIds([]);
+    setIsManagingMannans(false);
+    if (targetSet.has(targetMannanId)) {
+      setTargetMannanId(next.mannans[0]?.id || '');
+    }
+    await persist(next, `DELETED ${targetSet.size} MANNAN SYNTHESIS(ES) FROM WORKSPACE.`);
   }
 
   async function handleToggleListen(audio: AudioRecordItem) {
@@ -2674,25 +2817,68 @@ export const SaarApp: React.FC = () => {
             <div className="saar-tapes">
               <div className="saar-deck-heading">
                 <span>Tape Archive ({vault.audios.length})</span>
-                <button
-                  type="button"
-                  className="saar-btn saar-btn-sm saar-btn-ghost"
-                  onClick={() => void syncWorkspaceArchive()}
-                  title="Sync tapes and artifacts from your Workspace Archive"
-                >
-                  ↻ Sync
-                </button>
-                <div className="saar-grille" aria-hidden="true">
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <i />
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  {vault.audios.length > 0 && (
+                    <button
+                      type="button"
+                      className="saar-btn saar-btn-sm saar-btn-ghost"
+                      onClick={() => {
+                        setIsBulkSelectingTapes((prev) => {
+                          if (prev) setSelectedTapeIds([]);
+                          return !prev;
+                        });
+                      }}
+                      title="Select multiple tapes to clean up"
+                    >
+                      {isBulkSelectingTapes ? 'Done' : 'Select'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="saar-btn saar-btn-sm saar-btn-ghost"
+                    onClick={() => void syncWorkspaceArchive()}
+                    title="Sync tapes and artifacts from your Workspace Archive"
+                  >
+                    ↻ Sync
+                  </button>
                 </div>
               </div>
+
+              {isBulkSelectingTapes && vault.audios.length > 0 && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    flexWrap: 'wrap',
+                    marginBottom: 8,
+                    padding: '6px 8px',
+                    borderRadius: 7,
+                    background: 'var(--paper-bg)',
+                    border: '1px solid var(--paper-border)'
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="saar-btn saar-btn-sm"
+                    onClick={() => {
+                      const allSelected = selectedTapeIds.length === vault.audios.length;
+                      setSelectedTapeIds(allSelected ? [] : vault.audios.map((a) => a.id));
+                    }}
+                  >
+                    {selectedTapeIds.length === vault.audios.length ? 'Clear All' : 'Select All'}
+                  </button>
+                  <button
+                    type="button"
+                    className="saar-btn saar-btn-sm saar-btn-danger"
+                    disabled={selectedTapeIds.length === 0}
+                    onClick={() => void handleBulkDeleteSelectedTapes()}
+                  >
+                    Delete ({selectedTapeIds.length})
+                  </button>
+                </div>
+              )}
 
               {vault.audios.length === 0 ? (
                 <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '6px 0 0' }}>
@@ -2701,31 +2887,55 @@ export const SaarApp: React.FC = () => {
                 </p>
               ) : (
                 <div className="saar-tape-list">
-                  {vault.audios.map((a) => (
-                    <div
-                      key={a.id}
-                      onClick={() => setSelectedAudioId(a.id)}
-                      className={`saar-tape-item ${a.id === selectedAudioId ? 'selected' : ''}`}
-                    >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="saar-tape-title">{a.title}</div>
-                        <div className="saar-tape-meta">
-                          {getCodecBadge(a)} · {a.posture} · {formatBytesCompact(a.sizeBytes)}
-                        </div>
-                      </div>
-                      <button
-                        className="saar-btn saar-btn-sm saar-btn-ghost"
-                        style={{ flexShrink: 0 }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteAudio(a);
+                  {vault.audios.map((a) => {
+                    const isChecked = selectedTapeIds.includes(a.id);
+                    return (
+                      <div
+                        key={a.id}
+                        onClick={() => {
+                          if (isBulkSelectingTapes) {
+                            setSelectedTapeIds((prev) =>
+                              prev.includes(a.id)
+                                ? prev.filter((id) => id !== a.id)
+                                : [...prev, a.id]
+                            );
+                          } else {
+                            setSelectedAudioId(a.id);
+                          }
                         }}
-                        title="Delete tape"
+                        className={`saar-tape-item ${a.id === selectedAudioId && !isBulkSelectingTapes ? 'selected' : ''}`}
                       >
-                        ✕
-                      </button>
-                    </div>
-                  ))}
+                        {isBulkSelectingTapes && (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {}}
+                            style={{ flexShrink: 0, accentColor: 'var(--agni-vermilion)' }}
+                            aria-label={`Select ${a.title}`}
+                          />
+                        )}
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div className="saar-tape-title">{a.title}</div>
+                          <div className="saar-tape-meta">
+                            {getCodecBadge(a)} · {a.posture} · {formatBytesCompact(a.sizeBytes)}
+                          </div>
+                        </div>
+                        {!isBulkSelectingTapes && (
+                          <button
+                            className="saar-btn saar-btn-sm saar-btn-ghost"
+                            style={{ flexShrink: 0 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeleteAudio(a);
+                            }}
+                            title="Delete tape"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -2932,6 +3142,62 @@ export const SaarApp: React.FC = () => {
               </div>
             )}
 
+            {(vault.shrutis.length + vault.smarans.length + vault.pdfs.length > 0) && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 6,
+                  flexWrap: 'wrap',
+                  marginTop: 10,
+                  padding: '6px 8px',
+                  borderRadius: 7,
+                  background: 'var(--paper-bg)',
+                  border: '1px solid var(--paper-border)'
+                }}
+              >
+                <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="saar-btn saar-btn-sm"
+                    onClick={() => {
+                      const totalAvailable =
+                        vault.shrutis.length + vault.smarans.length + vault.pdfs.length;
+                      const totalSelected =
+                        selectedShrutiIds.length + selectedSmaranIds.length + selectedPdfIds.length;
+                      if (totalSelected === totalAvailable) {
+                        setSelectedShrutiIds([]);
+                        setSelectedSmaranIds([]);
+                        setSelectedPdfIds([]);
+                      } else {
+                        setSelectedShrutiIds(vault.shrutis.map((s) => s.id));
+                        setSelectedSmaranIds(vault.smarans.map((s) => s.id));
+                        setSelectedPdfIds(vault.pdfs.map((p) => p.id));
+                      }
+                    }}
+                  >
+                    {selectedShrutiIds.length + selectedSmaranIds.length + selectedPdfIds.length ===
+                    vault.shrutis.length + vault.smarans.length + vault.pdfs.length
+                      ? 'Clear All'
+                      : 'Select All'}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="saar-btn saar-btn-sm saar-btn-danger"
+                  disabled={
+                    selectedShrutiIds.length + selectedSmaranIds.length + selectedPdfIds.length === 0
+                  }
+                  onClick={() => void handleBulkDeleteManthanSources()}
+                  title="Select All, uncheck items you want to keep, then Delete Selected"
+                >
+                  Delete Selected (
+                  {selectedShrutiIds.length + selectedSmaranIds.length + selectedPdfIds.length})
+                </button>
+              </div>
+            )}
+
             <div className="saar-manthan-groups">
               <div className="saar-source-col">
                 <div className="saar-deck-heading">Shruti Transcripts ({vault.shrutis.length})</div>
@@ -3040,8 +3306,22 @@ export const SaarApp: React.FC = () => {
                   BOOK FOLIO
                 </div>
               </div>
-              {(isProcessing || isMixing) && (
-                <div className="saar-run-actions">
+              <div className="saar-run-actions">
+                {vault.mannans.length > 0 && (
+                  <button
+                    type="button"
+                    className="saar-btn saar-btn-sm"
+                    onClick={() => {
+                      setIsManagingMannans((prev) => {
+                        if (prev) setSelectedMannanIds([]);
+                        return !prev;
+                      });
+                    }}
+                  >
+                    {isManagingMannans ? 'Done' : 'Select / Clean Up'}
+                  </button>
+                )}
+                {(isProcessing || isMixing) && (
                   <button
                     type="button"
                     className="saar-btn saar-btn-sm saar-btn-danger"
@@ -3050,9 +3330,82 @@ export const SaarApp: React.FC = () => {
                   >
                     ■ Stop
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
+
+            {isManagingMannans && vault.mannans.length > 0 && (
+              <div
+                style={{
+                  marginBottom: 14,
+                  padding: 12,
+                  borderRadius: 9,
+                  background: 'var(--chassis-bg)',
+                  border: '1px solid var(--deck-border)',
+                  display: 'grid',
+                  gap: 8
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="saar-btn saar-btn-sm"
+                    onClick={() => {
+                      const allSel = selectedMannanIds.length === vault.mannans.length;
+                      setSelectedMannanIds(allSel ? [] : vault.mannans.map((m) => m.id));
+                    }}
+                  >
+                    {selectedMannanIds.length === vault.mannans.length ? 'Clear All' : 'Select All'}
+                  </button>
+                  <button
+                    type="button"
+                    className="saar-btn saar-btn-sm saar-btn-danger"
+                    disabled={selectedMannanIds.length === 0}
+                    onClick={() => void handleBulkDeleteSelectedMannans()}
+                  >
+                    Delete Selected ({selectedMannanIds.length})
+                  </button>
+                </div>
+                <div style={{ maxHeight: 190, overflowY: 'auto', display: 'grid', gap: 4 }}>
+                  {vault.mannans.map((m) => (
+                    <label
+                      key={m.id}
+                      className="saar-check-row"
+                      style={{
+                        background: 'var(--paper-bg)',
+                        padding: '6px 9px',
+                        borderRadius: 6,
+                        border: '1px solid var(--paper-border)'
+                      }}
+                    >
+                      <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                        <input
+                          type="checkbox"
+                          checked={selectedMannanIds.includes(m.id)}
+                          onChange={(e) =>
+                            setSelectedMannanIds((prev) =>
+                              e.target.checked
+                                ? [...prev, m.id]
+                                : prev.filter((id) => id !== m.id)
+                            )
+                          }
+                          style={{ accentColor: 'var(--agni-vermilion)' }}
+                        />{' '}
+                        {m.title}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <FolioReader
               shrutiRuns={[]}
