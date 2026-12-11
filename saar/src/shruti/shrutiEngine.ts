@@ -176,18 +176,23 @@ async function callMultipartSttChunk(
   const form = new FormData();
   form.append('file', wavBlob, 'chunk.wav');
 
+  const isSarvamStt = endpoint.includes('sarvam.ai');
   if (isSarvamDictate) {
     if (modelId.trim()) {
       form.append('model', modelId.trim());
     }
-    // Sarvam Dictate uses "auto" for automatic detection (never "unknown" or empty string)
+    // Sarvam Dictate uses "auto" for automatic detection (never "unknown") and codemix for natural Hinglish/Indic+English
     form.append('language_code', languageCode && languageCode !== 'unknown' ? languageCode : 'auto');
+    form.append('mode', 'codemix');
   } else {
     form.append('model', modelId);
     if (languageCode && languageCode !== 'unknown') {
       form.append('language_code', languageCode);
     } else if (!endpoint.includes('/audio/transcriptions')) {
       form.append('language_code', 'unknown');
+    }
+    if (isSarvamStt) {
+      form.append('mode', 'codemix');
     }
     if (diarize) {
       form.append('with_diarization', 'true');
@@ -431,6 +436,19 @@ interface GeminiUploadedFile {
   state?: string;
 }
 
+interface GeminiFileUploadResponse {
+  file?: {
+    name?: string;
+    uri?: string;
+    mimeType?: string;
+    state?: string;
+  };
+  name?: string;
+  uri?: string;
+  mimeType?: string;
+  state?: string;
+}
+
 function getGeminiApiOriginAndVersion(baseUrl: string): { origin: string; apiVersion: string } {
   const clean = baseUrl.replace(/\/+$/, '');
   try {
@@ -484,7 +502,7 @@ async function uploadToGeminiFilesApi(
   }
 
   let offset = 0;
-  let finalFileJson: { file?: { name?: string; uri?: string; mimeType?: string; state?: string } } | null = null;
+  let finalFileJson: GeminiFileUploadResponse | null = null;
 
   while (offset < totalBytes) {
     if (signal?.aborted) {
@@ -516,11 +534,20 @@ async function uploadToGeminiFilesApi(
     }
 
     if (isLast) {
-      finalFileJson = (await chunkRes.json().catch(() => null)) as typeof finalFileJson;
+      finalFileJson = (await chunkRes.json().catch(() => null)) as GeminiFileUploadResponse | null;
     }
   }
 
-  const fileObj = finalFileJson?.file || (finalFileJson as unknown as GeminiUploadedFile | null);
+  const resolvedFile = finalFileJson ? (finalFileJson.file || finalFileJson) : null;
+  const fileObj: GeminiUploadedFile | null =
+    resolvedFile && resolvedFile.uri && resolvedFile.name
+      ? {
+          name: resolvedFile.name,
+          uri: resolvedFile.uri,
+          mimeType: resolvedFile.mimeType || mimeType,
+          state: resolvedFile.state
+        }
+      : null;
   if (!fileObj?.uri || !fileObj?.name) {
     throw new Error('Gemini Files API upload finalized without a file URI.');
   }
@@ -1111,18 +1138,27 @@ async function runOfflineWhisper(
   onProgress?.(`WHISPER (${modelSize.toUpperCase()}): Decoding 16 kHz audio locally...`);
   const pcm16k = await decodeTo16kMonoFloat32(audioBlob);
 
-  const whisperLang =
-    languageHint && languageHint.startsWith('hi')
-      ? 'hindi'
-      : languageHint && languageHint.startsWith('mr')
-      ? 'marathi'
-      : languageHint && languageHint.startsWith('ta')
-      ? 'tamil'
-      : languageHint && languageHint.startsWith('te')
-      ? 'telugu'
-      : languageHint && languageHint.startsWith('bn')
-      ? 'bengali'
-      : 'english';
+  const langPrefix = (languageHint || '').toLowerCase().split('-')[0];
+  const WHISPER_LANG_MAP: Record<string, string> = {
+    hi: 'hindi',
+    mr: 'marathi',
+    ta: 'tamil',
+    te: 'telugu',
+    kn: 'kannada',
+    ml: 'malayalam',
+    bn: 'bengali',
+    as: 'assamese',
+    pa: 'punjabi',
+    gu: 'gujarati',
+    ur: 'urdu',
+    fr: 'french',
+    de: 'german',
+    es: 'spanish',
+    zh: 'chinese',
+    ja: 'japanese',
+    en: 'english'
+  };
+  const whisperLang = WHISPER_LANG_MAP[langPrefix] || 'english';
 
   const output = await cachedWhisperPipeline(pcm16k, {
     chunk_length_s: 25,
