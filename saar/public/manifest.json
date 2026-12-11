@@ -1,0 +1,37 @@
+{
+  "name": "Saar — Shruti · Smaran · Mannan",
+  "short_name": "Saar",
+  "description": "Tactile audio distillation instrument by Sutra Labs: Shruti transcription, Smaran reflection, and Mannan synthesis.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FAF8F3",
+  "theme_color": "#D8522B",
+  "icons": [
+    {
+      "src": "./icons/saar-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/saar-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/saar-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/saar-icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
