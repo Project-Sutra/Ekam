@@ -28,6 +28,45 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache Gradle packages & wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-saar-${{ hashFiles('saar/package.json', '.github/workflows/build-saar-android.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-saar-
+
+      - name: Configure Google Maven Central Mirror (Bypass HTTP 429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/maven-mirror.gradle <<'GRADLE'
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2"
+          gradle.allprojects {
+              buildscript {
+                  repositories {
+                      maven { url mirrorUrl }
+                  }
+              }
+              repositories {
+                  maven { url mirrorUrl }
+              }
+          }
+          gradle.settingsEvaluated { settings ->
+              settings.pluginManagement {
+                  repositories {
+                      maven { url mirrorUrl }
+                  }
+              }
+              settings.dependencyResolutionManagement {
+                  repositories {
+                      maven { url mirrorUrl }
+                  }
+              }
+          }
+          GRADLE
+
       - name: Install dependencies (force latest yantra-sdk HEAD)
         working-directory: saar
         run: |
@@ -159,11 +198,21 @@ jobs:
             echo "Warning: No locked Saar icon PNG found in public/icons/ or dist/icons/"
           fi
 
-      - name: Build Debug APK
+      - name: Build Debug APK (with retry on transient network errors)
         working-directory: saar/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          for attempt in 1 2 3; do
+            echo "Gradle assembleDebug attempt $attempt..."
+            if ./gradlew assembleDebug --no-daemon --max-workers=2; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Attempt $attempt failed; waiting 15s before retry..."
+              sleep 15
+            fi
+          done
+          exit 1
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
