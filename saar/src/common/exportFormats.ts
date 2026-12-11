@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { SAAR_ICON_SVG_MARKUP } from '../app/SaarLogoMark';
 
 export type ExportFormat = 'txt' | 'docx' | 'pdf';
@@ -117,7 +120,7 @@ function markdownToFormattedHtml(text: string): string {
   return htmlParts.join('\n');
 }
 
-function buildStyledDocumentHtml(title: string, text: string, meta?: ExportArtifactMeta): string {
+function buildStyledDocumentHtml(title: string, text: string, meta?: ExportArtifactMeta, includeWebToolbar = false): string {
   const cleanTitle = title.replace(/_/g, ' ').trim();
   const dateStr = new Date().toLocaleString(undefined, {
     year: 'numeric',
@@ -257,9 +260,47 @@ function buildStyledDocumentHtml(title: string, text: string, meta?: ExportArtif
     justify-content: space-between;
     align-items: center;
   }
+  .saar-print-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    margin: -14px -10px 18px;
+    background: #EFECE4;
+    border: 1px solid rgba(92, 64, 51, 0.28);
+    border-radius: 8px;
+    font-family: "Space Mono", ui-monospace, monospace;
+    font-size: 9pt;
+    color: #5C4033;
+  }
+  .saar-print-toolbar button {
+    font-family: "EB Garamond", Garamond, Georgia, serif;
+    font-size: 11.5pt;
+    font-weight: 600;
+    padding: 5px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(92, 64, 51, 0.35);
+    background: #FAF8F3;
+    color: #1C1E21;
+    cursor: pointer;
+  }
+  .saar-print-toolbar button.primary {
+    background: #D8522B;
+    border-color: #B5401E;
+    color: #FAF8F3;
+  }
+  @media print {
+    .saar-print-toolbar { display: none !important; }
+    body { padding: 0; background: #FAF8F3; }
+  }
 </style>
 </head>
 <body>
+  ${includeWebToolbar ? `<div class="saar-print-toolbar"><span>SAAR PDF EXPORT</span><div style="display:flex;gap:8px;"><button type="button" class="primary" onclick="window.print()">Print / Save PDF</button><button type="button" onclick="window.close()">Close</button></div></div>` : ''}
   <div class="doc-header">
     <div class="doc-logo">${SAAR_ICON_SVG_MARKUP}</div>
     <div style="flex:1; min-width:0;">
@@ -570,6 +611,89 @@ function triggerBlobDownload(blob: Blob, fileName: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const s = String(reader.result || '');
+      const idx = s.indexOf(',');
+      resolve(idx >= 0 ? s.slice(idx + 1) : s);
+    };
+    reader.onerror = () => reject(new Error('Failed to encode export file.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function shareFileNatively(
+  fileName: string,
+  data: string,
+  isBase64: boolean,
+  dialogTitle: string
+): Promise<string> {
+  const path = `saar_exports/${fileName}`;
+  await Filesystem.writeFile({
+    path,
+    data,
+    directory: Directory.Cache,
+    ...(isBase64 ? {} : { encoding: Encoding.UTF8 }),
+    recursive: true,
+  });
+  const { uri } = await Filesystem.getUri({
+    path,
+    directory: Directory.Cache,
+  });
+  await Share.share({
+    title: fileName,
+    files: [uri],
+    dialogTitle,
+  });
+  return `Shared ${fileName}`;
+}
+
+function getNativePrintBridge(): { printHtml?: (html: string, jobName: string) => void } | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (
+    window as unknown as {
+      SaarPrintBridge?: { printHtml?: (html: string, jobName: string) => void };
+    }
+  ).SaarPrintBridge;
+  return bridge && typeof bridge.printHtml === 'function' ? bridge : null;
+}
+
+function printViaHiddenIframe(html: string): boolean {
+  try {
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      document.body.removeChild(iframe);
+      return false;
+    }
+    doc.open();
+    doc.write(html);
+    doc.close();
+    setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 1500);
+      }
+    }, 300);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function exportArtifactFormatted(
   title: string,
   text: string,
@@ -577,27 +701,53 @@ export async function exportArtifactFormatted(
   meta?: ExportArtifactMeta
 ): Promise<string> {
   const safeName = sanitizeFileName(title);
+  const cleanTitle = title.replace(/_/g, ' ').trim();
+  const isNative = Capacitor.isNativePlatform();
 
   if (format === 'txt') {
-    const cleanTitle = title.replace(/_/g, ' ').trim();
     const modelLine = meta?.modelDisplayLabel ? `Model: ${meta.modelDisplayLabel}\n` : '';
     const header = `${cleanTitle}\n${'='.repeat(Math.min(60, cleanTitle.length))}\nExported: ${new Date().toLocaleString()}\n${modelLine}\n`;
-    const blob = new Blob([header + text], { type: 'text/plain;charset=utf-8' });
+    const fullText = header + text;
+    if (isNative) {
+      return shareFileNatively(`${safeName}.txt`, fullText, false, 'Share Saar Text Export');
+    }
+    const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
     triggerBlobDownload(blob, `${safeName}.txt`);
     return `Exported ${safeName}.txt`;
   }
 
   if (format === 'docx') {
     const blob = buildDocxBlob(title, text, meta);
+    if (isNative) {
+      const b64 = await blobToBase64(blob);
+      return shareFileNatively(`${safeName}.docx`, b64, true, 'Share Saar Word Document');
+    }
     triggerBlobDownload(blob, `${safeName}.docx`);
     return `Exported formatted Word document (${safeName}.docx)`;
   }
 
-  const html = buildStyledDocumentHtml(title, text, meta);
+  // PDF Export
+  // 1. Native Android APK: invoke Android PrintManager via SaarPrintBridge (Option A)
+  //    Never navigates the main WebView; provides native Save-as-PDF + Back/Cancel + vector Indic/CJK fonts.
+  const nativePrint = getNativePrintBridge();
+  if (isNative && nativePrint?.printHtml) {
+    const cleanHtml = buildStyledDocumentHtml(title, text, meta, false);
+    nativePrint.printHtml(cleanHtml, cleanTitle || safeName);
+    return `Opened Android Print / Save as PDF dialog for ${safeName}`;
+  }
+
+  // 2. Native fallback (e.g. iOS Capacitor or APK without print bridge): NEVER call window.open inside WebView
+  if (isNative) {
+    const cleanHtml = buildStyledDocumentHtml(title, text, meta, false);
+    return shareFileNatively(`${safeName}.html`, cleanHtml, false, 'Share Formatted Saar Document');
+  }
+
+  // 3. Web / PWA: open formatted print view with Close + Print toolbar, or fall back to hidden iframe print
+  const webHtml = buildStyledDocumentHtml(title, text, meta, true);
   const printWin = window.open('', '_blank', 'width=840,height=960');
   if (printWin) {
     printWin.document.open();
-    printWin.document.write(html);
+    printWin.document.write(webHtml);
     printWin.document.close();
     printWin.focus();
     setTimeout(() => {
@@ -606,7 +756,11 @@ export async function exportArtifactFormatted(
     return `Opened formatted PDF print view for ${safeName}`;
   }
 
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  if (printViaHiddenIframe(buildStyledDocumentHtml(title, text, meta, false))) {
+    return `Opened PDF print dialog for ${safeName}`;
+  }
+
+  const blob = new Blob([webHtml], { type: 'text/html;charset=utf-8' });
   triggerBlobDownload(blob, `${safeName}.html`);
   return `Popup blocked — downloaded formatted ${safeName}.html (open & Print to PDF)`;
 }
