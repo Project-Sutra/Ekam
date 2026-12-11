@@ -92,13 +92,13 @@ jobs:
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           text = manifest.read_text(encoding="utf-8")
           if 'android:scheme="saar"' not in text:
-              intent_filter = '''            <intent-filter>
+              intent_filter = """            <intent-filter>
                   <action android:name="android.intent.action.VIEW" />
                   <category android:name="android.intent.category.DEFAULT" />
                   <category android:name="android.intent.category.BROWSABLE" />
                   <data android:scheme="saar" android:host="oauth" />
               </intent-filter>
-          </activity>'''
+          </activity>"""
               text = text.replace("</activity>", intent_filter, 1)
               manifest.write_text(text, encoding="utf-8")
               print("Added saar://oauth deep-link intent-filter to AndroidManifest.xml")
@@ -106,28 +106,57 @@ jobs:
               print("saar://oauth intent-filter already present")
           PY
 
-      - name: Restore Saar APK Launcher Icons
+      - name: Wire Locked Saar APK Adaptive & Legacy Launcher Icons
         working-directory: saar
         run: |
-          ICON_SRC=""
-          for candidate in "public/icons/saar-icon-512.png" "public/icons/saar-icon-192.png" "dist/icons/saar-icon-512.png" "dist/icons/saar-icon-192.png" "public/icons/icon-512.png" "public/icons/icon-192.png"; do
+          ICON_MASKABLE=""
+          for candidate in "public/icons/saar-icon-maskable-512.png" "dist/icons/saar-icon-maskable-512.png"; do
             if [ -f "$candidate" ]; then
-              ICON_SRC="$candidate"
+              ICON_MASKABLE="$candidate"
               break
             fi
           done
-          if [ -n "$ICON_SRC" ]; then
-            echo "Applying Saar launcher icon from $ICON_SRC"
-            rm -rf android/app/src/main/res/mipmap-anydpi-v26
-            for dir in android/app/src/main/res/mipmap-*; do
+
+          ICON_STD=""
+          for candidate in "public/icons/saar-icon.png" "public/icons/saar-icon-512.png" "public/icons/saar-icon-192.png" "dist/icons/saar-icon.png" "dist/icons/saar-icon-192.png"; do
+            if [ -f "$candidate" ]; then
+              ICON_STD="$candidate"
+              break
+            fi
+          done
+
+          SRC_FG="${ICON_MASKABLE:-$ICON_STD}"
+          SRC_LEGACY="${ICON_MASKABLE:-$ICON_STD}"
+
+          if [ -n "$SRC_FG" ]; then
+            echo "Applying locked Saar APK launcher icons (foreground=$SRC_FG, legacy=$SRC_LEGACY)"
+            mkdir -p android/app/src/main/res/values
+            cat > android/app/src/main/res/values/ic_launcher_background.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#FAF8F3</color>
+          </resources>
+          XML
+
+            mkdir -p android/app/src/main/res/mipmap-anydpi-v26
+            cat > android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+          </adaptive-icon>
+          XML
+            cp android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+
+            for dir in android/app/src/main/res/mipmap-mdpi android/app/src/main/res/mipmap-hdpi android/app/src/main/res/mipmap-xhdpi android/app/src/main/res/mipmap-xxhdpi android/app/src/main/res/mipmap-xxxhdpi; do
               if [ -d "$dir" ]; then
-                cp "$ICON_SRC" "$dir/ic_launcher.png"
-                cp "$ICON_SRC" "$dir/ic_launcher_round.png"
-                cp "$ICON_SRC" "$dir/ic_launcher_foreground.png"
+                cp "$SRC_LEGACY" "$dir/ic_launcher.png"
+                cp "$SRC_LEGACY" "$dir/ic_launcher_round.png"
+                cp "$SRC_FG" "$dir/ic_launcher_foreground.png"
               fi
             done
           else
-            echo "Warning: No Saar icon PNG found in public/icons/ or dist/icons/"
+            echo "Warning: No locked Saar icon PNG found in public/icons/ or dist/icons/"
           fi
 
       - name: Build Debug APK
