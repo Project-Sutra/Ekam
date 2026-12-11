@@ -78,6 +78,10 @@ jobs:
             echo "Installing @capacitor/browser@^${CAP_MAJOR}.0.0 into package.json for Chrome Custom Tab OAuth..."
             npm install "@capacitor/browser@^${CAP_MAJOR}.0.0" --save --ignore-scripts
           fi
+          if ! node -e "const p=require('./package.json'); process.exit(((p.dependencies && p.dependencies['@capgo/capacitor-native-biometric']) || (p.devDependencies && p.devDependencies['@capgo/capacitor-native-biometric'])) ? 0 : 1)"; then
+            echo "Installing @capgo/capacitor-native-biometric@^${CAP_MAJOR}.0.0 for Android Keystore biometric unlock..."
+            npm install "@capgo/capacitor-native-biometric@^${CAP_MAJOR}.0.0" --save --ignore-scripts
+          fi
           rm -rf node_modules/@project-yantra/yantra-sdk
           git clone --depth 1 https://github.com/Project-Yantra/yantra-sdk.git node_modules/@project-yantra/yantra-sdk
           git -C node_modules/@project-yantra/yantra-sdk log -1 --oneline
@@ -122,6 +126,12 @@ jobs:
             cat android/app/src/main/assets/capacitor.plugins.json || true
             exit 1
           fi
+          if grep -q "NativeBiometric" android/app/src/main/assets/capacitor.plugins.json; then
+            echo "Verified: @capgo/capacitor-native-biometric (NativeBiometric) registered in capacitor.plugins.json"
+          else
+            echo "WARNING: NativeBiometric not found in capacitor.plugins.json (will fall back to OS autofill)"
+            cat android/app/src/main/assets/capacitor.plugins.json || true
+          fi
 
       - name: Ensure RECORD_AUDIO permission in AndroidManifest.xml
         working-directory: saar
@@ -133,6 +143,8 @@ jobs:
           perms = [
               '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
               '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
+              '<uses-permission android:name="android.permission.USE_BIOMETRIC" />',
+              '<uses-permission android:name="android.permission.USE_FINGERPRINT" />',
           ]
           for p in perms:
               if p not in text:
