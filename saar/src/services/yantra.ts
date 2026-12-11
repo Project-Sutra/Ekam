@@ -1,11 +1,17 @@
 import {
   createYantraEnvelope,
+  formatResolvedModelLabel,
+  ModelExecutionMeta,
+  ModelTextResult,
   RegistryModel,
   StorageLocation,
   YantraEnvelope,
   YantraModelAPI,
 } from '@project-yantra/yantra-sdk';
 import { saarAuth, saarStorage, saarVault } from './saarSdkClient';
+
+export { formatResolvedModelLabel };
+export type { ModelExecutionMeta, ModelTextResult };
 
 export const SAAR_APP_ID = 'saar';
 
@@ -65,6 +71,28 @@ export function getSaarProviderKeys(): { sarvamApiKey: string; googleApiKey: str
   };
 }
 
+export async function runSaarTranscribeWithMeta(
+  modelCatalogId: string,
+  audioBlob: Blob,
+  fileName?: string,
+  languageCode?: string,
+  signal?: AbortSignal,
+  onModelResolved?: (meta: ModelExecutionMeta) => void
+): Promise<ModelTextResult> {
+  const check = yantraRegistry.isModelRunnable(modelCatalogId);
+  if (!check.ok) {
+    throw new Error(check.message || `Model "${modelCatalogId}" is not runnable.`);
+  }
+  return yantraModelApi.transcribeWithMeta({
+    modelCatalogId,
+    audioBlob,
+    fileName,
+    languageCode,
+    signal,
+    onModelResolved,
+  });
+}
+
 export async function runSaarTranscribe(
   modelCatalogId: string,
   audioBlob: Blob,
@@ -72,11 +100,34 @@ export async function runSaarTranscribe(
   languageCode?: string,
   signal?: AbortSignal
 ): Promise<string> {
+  const res = await runSaarTranscribeWithMeta(
+    modelCatalogId,
+    audioBlob,
+    fileName,
+    languageCode,
+    signal
+  );
+  return res.text;
+}
+
+export async function runSaarGenerateWithMeta(
+  modelCatalogId: string,
+  systemPrompt: string,
+  userPrompt: string,
+  signal?: AbortSignal,
+  onModelResolved?: (meta: ModelExecutionMeta) => void
+): Promise<ModelTextResult> {
   const check = yantraRegistry.isModelRunnable(modelCatalogId);
   if (!check.ok) {
     throw new Error(check.message || `Model "${modelCatalogId}" is not runnable.`);
   }
-  return yantraModelApi.transcribe({ modelCatalogId, audioBlob, fileName, languageCode, signal });
+  return yantraModelApi.generateWithMeta({
+    modelCatalogId,
+    systemPrompt,
+    userPrompt,
+    signal,
+    onModelResolved,
+  });
 }
 
 export async function runSaarGenerate(
@@ -85,11 +136,37 @@ export async function runSaarGenerate(
   userPrompt: string,
   signal?: AbortSignal
 ): Promise<string> {
-  const check = yantraRegistry.isModelRunnable(modelCatalogId);
-  if (!check.ok) {
-    throw new Error(check.message || `Model "${modelCatalogId}" is not runnable.`);
+  const res = await runSaarGenerateWithMeta(modelCatalogId, systemPrompt, userPrompt, signal);
+  return res.text;
+}
+
+export async function translateSaarTextWithMeta(
+  text: string,
+  targetLanguage: string,
+  preferredModelId?: string,
+  sourceLanguage?: string,
+  signal?: AbortSignal,
+  onModelResolved?: (meta: ModelExecutionMeta) => void
+): Promise<ModelTextResult> {
+  const candidates = getModelsForSaarStage('04_translation');
+  const modelId = preferredModelId || candidates[0]?.id || '';
+  if (!modelId) {
+    throw new Error(
+      'No keyed translation model is selected. Open Keys to select a model and add its API key.'
+    );
   }
-  return yantraModelApi.generate({ modelCatalogId, systemPrompt, userPrompt, signal });
+  const check = yantraRegistry.isModelRunnable(modelId);
+  if (!check.ok) {
+    throw new Error(check.message || `Translation model "${modelId}" is not runnable.`);
+  }
+  return yantraModelApi.translateWithMeta({
+    modelCatalogId: modelId,
+    text,
+    targetLanguage,
+    sourceLanguage,
+    signal,
+    onModelResolved,
+  });
 }
 
 export async function translateSaarText(
@@ -98,16 +175,8 @@ export async function translateSaarText(
   preferredModelId?: string,
   signal?: AbortSignal
 ): Promise<string> {
-  const candidates = getModelsForSaarStage('04_translation');
-  const modelId = preferredModelId || candidates[0]?.id || '';
-  if (!modelId) {
-    throw new Error('No keyed translation model is selected. Open Keys to select a model and add its API key.');
-  }
-  const check = yantraRegistry.isModelRunnable(modelId);
-  if (!check.ok) {
-    throw new Error(check.message || `Translation model "${modelId}" is not runnable.`);
-  }
-  return yantraModelApi.translate({ modelCatalogId: modelId, text, targetLanguage, signal });
+  const res = await translateSaarTextWithMeta(text, targetLanguage, preferredModelId, undefined, signal);
+  return res.text;
 }
 
 export function createSaarEnvelope<T>(
