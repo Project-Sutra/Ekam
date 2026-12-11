@@ -103,18 +103,123 @@ import {
 
 const mockSource = new MockKshanaClipSource();
 
-const TRANSLATE_LANGUAGES: Array<{ code: string; label: string }> = [
-  { code: 'hi-IN', label: 'Hindi' },
-  { code: 'en-IN', label: 'English' },
-  { code: 'mr-IN', label: 'Marathi' },
-  { code: 'ta-IN', label: 'Tamil' },
-  { code: 'te-IN', label: 'Telugu' },
-  { code: 'bn-IN', label: 'Bengali' },
-  { code: 'gu-IN', label: 'Gujarati' },
-  { code: 'kn-IN', label: 'Kannada' },
-  { code: 'ml-IN', label: 'Malayalam' },
-  { code: 'pa-IN', label: 'Punjabi' }
+const TRANSLATE_LANGUAGES: Array<{
+  code: string;
+  label: string;
+  nativeName: string;
+  scriptName: string;
+  scriptRange?: RegExp;
+  strictRule: string;
+}> = [
+  {
+    code: 'hi-IN',
+    label: 'Hindi',
+    nativeName: 'हिन्दी',
+    scriptName: 'Devanagari script',
+    scriptRange: /[ऀ-ॿ]/g,
+    strictRule: 'Translate strictly into natural Hindi (हिन्दी) using Devanagari script. Do NOT output Marathi or Gujarati.'
+  },
+  {
+    code: 'en-IN',
+    label: 'English',
+    nativeName: 'English',
+    scriptName: 'Latin script',
+    strictRule: 'Translate strictly into clear, natural English using Latin script.'
+  },
+  {
+    code: 'mr-IN',
+    label: 'Marathi',
+    nativeName: 'मराठी',
+    scriptName: 'Devanagari script',
+    scriptRange: /[ऀ-ॿ]/g,
+    strictRule: 'Translate strictly into natural Marathi (मराठी) using Devanagari script. Do NOT output Hindi or Gujarati.'
+  },
+  {
+    code: 'ta-IN',
+    label: 'Tamil',
+    nativeName: 'தமிழ்',
+    scriptName: 'Tamil script',
+    scriptRange: /[஀-௿]/g,
+    strictRule: 'Translate strictly into natural Tamil (தமிழ்) using Tamil script only. Do NOT use Devanagari or any other Indic script.'
+  },
+  {
+    code: 'te-IN',
+    label: 'Telugu',
+    nativeName: 'తెలుగు',
+    scriptName: 'Telugu script',
+    scriptRange: /[ఀ-౿]/g,
+    strictRule: 'Translate strictly into natural Telugu (తెలుగు) using Telugu script only. Do NOT use Devanagari or Kannada script.'
+  },
+  {
+    code: 'bn-IN',
+    label: 'Bengali',
+    nativeName: 'বাংলা',
+    scriptName: 'Bengali script',
+    scriptRange: /[ঀ-৿]/g,
+    strictRule: 'Translate strictly into natural Bengali (বাংলা) using Bengali script only. Do NOT use Devanagari or Hindi.'
+  },
+  {
+    code: 'gu-IN',
+    label: 'Gujarati',
+    nativeName: 'ગુજરાતી',
+    scriptName: 'Gujarati script',
+    scriptRange: /[઀-૿]/g,
+    strictRule: 'Translate strictly into natural Gujarati (ગુજરાતી) using Gujarati script (U+0A80-U+0AFF) ONLY. Do NOT output Devanagari, Marathi, or Hindi.'
+  },
+  {
+    code: 'kn-IN',
+    label: 'Kannada',
+    nativeName: 'ಕನ್ನಡ',
+    scriptName: 'Kannada script',
+    scriptRange: /[ಀ-೿]/g,
+    strictRule: 'Translate strictly into natural Kannada (ಕನ್ನಡ) using Kannada script only. Do NOT use Devanagari or Telugu script.'
+  },
+  {
+    code: 'ml-IN',
+    label: 'Malayalam',
+    nativeName: 'മലയാളം',
+    scriptName: 'Malayalam script',
+    scriptRange: /[ഀ-ൿ]/g,
+    strictRule: 'Translate strictly into natural Malayalam (മലയാളം) using Malayalam script only. Do NOT use Devanagari or Tamil script.'
+  },
+  {
+    code: 'pa-IN',
+    label: 'Punjabi',
+    nativeName: 'ਪੰਜਾਬੀ',
+    scriptName: 'Gurmukhi script',
+    scriptRange: /[਀-੿]/g,
+    strictRule: 'Translate strictly into natural Punjabi (ਪੰਜਾਬੀ) using Gurmukhi script only. Do NOT use Devanagari or Hindi.'
+  }
 ];
+
+function verifyTranslationScript(
+  output: string,
+  langSpec: (typeof TRANSLATE_LANGUAGES)[number]
+): { ok: boolean; reason?: string } {
+  const cleaned = (output || '').trim();
+  if (!cleaned) return { ok: false, reason: 'Empty translation output.' };
+  if (!langSpec.scriptRange || langSpec.code === 'en-IN') return { ok: true };
+
+  const targetMatches = cleaned.match(langSpec.scriptRange) || [];
+  const devanagariMatches = cleaned.match(/[ऀ-ॿ]/g) || [];
+
+  // For unique non-Devanagari Indic scripts (Gujarati, Tamil, Telugu, Bengali, Kannada, Malayalam, Punjabi):
+  if (langSpec.code !== 'hi-IN' && langSpec.code !== 'mr-IN') {
+    if (devanagariMatches.length > targetMatches.length && devanagariMatches.length >= 6) {
+      return {
+        ok: false,
+        reason: `Model returned Devanagari (Hindi/Marathi) instead of ${langSpec.label} (${langSpec.scriptName}).`
+      };
+    }
+    if (cleaned.length >= 24 && targetMatches.length < 4) {
+      return {
+        ok: false,
+        reason: `Output does not appear to be written in ${langSpec.label} (${langSpec.scriptName}).`
+      };
+    }
+  }
+  return { ok: true };
+}
 
 type ActiveTab = 'vault' | 'manthan' | 'settings';
 type RunMode = 'shruti_only' | 'shruti_smaran' | 'all_3';
@@ -373,8 +478,28 @@ export const SaarApp: React.FC = () => {
   const activeShrutiModel = yantraRegistry.getModel(activeShrutiModelId);
   const activeMannanModel = yantraRegistry.getModel(activeMannanModelId);
 
+  function getActiveWorkspaceScopeId(): string | undefined {
+    return yantraRegistry.getActiveWorkspace()?.id || undefined;
+  }
+
+  function resetInMemoryWorkspaceView() {
+    setVault({ ...EMPTY_VAULT_STATE, deletedIds: {}, purgedAudioIds: {} });
+    setSelectedAudioId('');
+    setTargetMannanId('');
+    setSelectedShrutiIds([]);
+    setSelectedSmaranIds([]);
+    setSelectedPdfIds([]);
+    setSelectedTapeIds([]);
+    setSelectedMannanIds([]);
+    setIsBulkSelectingTapes(false);
+    setIsManagingMannans(false);
+    setShowPlayer(false);
+    setPlaybackUrl(null);
+  }
+
   useEffect(() => {
-    loadVaultState().then((loaded) => {
+    const initialWsId = getActiveWorkspaceScopeId();
+    loadVaultState(initialWsId).then((loaded) => {
       setVault(loaded);
       if (loaded.audios[0]) setSelectedAudioId(loaded.audios[0].id);
       if (loaded.mannans[0]) setTargetMannanId(loaded.mannans[0].id);
@@ -431,8 +556,15 @@ export const SaarApp: React.FC = () => {
         await yantraRegistry.autoDiscoverAndRegisterCloudVault?.().catch(() => {});
         syncModelsFromVault();
       }
-      if (yantraRegistry.getActiveWorkspace()) {
+      const ws = yantraRegistry.getActiveWorkspace();
+      if (ws) {
+        const localScoped = await loadVaultState(ws.id);
+        setVault(localScoped);
+        setSelectedAudioId(localScoped.audios[0]?.id || '');
+        setTargetMannanId(localScoped.mannans[0]?.id || '');
         await syncWorkspaceArchive();
+      } else {
+        resetInMemoryWorkspaceView();
       }
     } catch {
       // stay resilient offline
@@ -441,14 +573,15 @@ export const SaarApp: React.FC = () => {
 
   async function syncWorkspaceArchive() {
     try {
-      const local = await loadVaultState();
+      const wsScopeId = getActiveWorkspaceScopeId();
+      const local = await loadVaultState(wsScopeId);
       const cloud = await loadWorkspaceArchiveFromCloud(
         local.deletedIds || {},
         local.purgedAudioIds || {}
       );
       const merged = mergeArchiveStates(cloud, local);
       setVault(merged);
-      await saveVaultState(merged);
+      await saveVaultState(merged, wsScopeId);
       setSelectedAudioId((prev) =>
         prev && merged.audios.some((a) => a.id === prev) ? prev : merged.audios[0]?.id || ''
       );
@@ -489,8 +622,7 @@ export const SaarApp: React.FC = () => {
     setIsVaultModalOpen(false);
     yantraRegistry.lockVault?.();
     yantraAuth.signOut();
-    setShowPlayer(false);
-    setPlaybackUrl(null);
+    resetInMemoryWorkspaceView();
     setActiveTab('vault');
     setEntryGate('auth');
   }
@@ -624,7 +756,7 @@ export const SaarApp: React.FC = () => {
                   : a
               )
             });
-            saveVaultState(updated).catch(() => {});
+            saveVaultState(updated, getActiveWorkspaceScopeId()).catch(() => {});
             void saveWorkspaceArchiveToCloud(updated).catch(() => {});
             return updated;
           });
@@ -683,9 +815,10 @@ export const SaarApp: React.FC = () => {
 
   async function persist(next: SaarVaultState, note?: string) {
     try {
+      const wsScopeId = getActiveWorkspaceScopeId();
       const pruned = pruneVaultStateWithTombstones(next);
       setVault(pruned);
-      await saveVaultState(pruned);
+      await saveVaultState(pruned, wsScopeId);
       await saveWorkspaceArchiveToCloud(pruned).catch(() => {});
       if (note) setStatusNote(note);
     } catch (err) {
@@ -694,6 +827,7 @@ export const SaarApp: React.FC = () => {
   }
 
   async function handleClearVault() {
+    const wsScopeId = getActiveWorkspaceScopeId();
     const nowIso = new Date().toISOString();
     const nextDeletedIds: Record<string, string> = { ...(vault.deletedIds || {}) };
     for (const a of vault.audios) {
@@ -707,14 +841,14 @@ export const SaarApp: React.FC = () => {
     await Promise.all(
       vault.audios.map((a) => deleteAudioFromWorkspaceArchive(a).catch(() => false))
     );
-    await clearVaultState();
+    await clearVaultState(wsScopeId);
     const clearedState: SaarVaultState = {
       ...EMPTY_VAULT_STATE,
       deletedIds: nextDeletedIds,
       purgedAudioIds: {}
     };
     setVault(clearedState);
-    await saveVaultState(clearedState);
+    await saveVaultState(clearedState, wsScopeId);
     await saveWorkspaceArchiveToCloud(clearedState).catch(() => {});
     setSelectedAudioId('');
     setTargetMannanId('');
@@ -1293,7 +1427,7 @@ export const SaarApp: React.FC = () => {
         ...prev,
         audios: [item, ...prev.audios]
       });
-      saveVaultState(next).catch(() => {});
+      saveVaultState(next, getActiveWorkspaceScopeId()).catch(() => {});
       void saveWorkspaceArchiveToCloud(next).catch(() => {});
       return next;
     });
@@ -1309,7 +1443,7 @@ export const SaarApp: React.FC = () => {
                 : a
             )
           });
-          saveVaultState(updated).catch(() => {});
+          saveVaultState(updated, getActiveWorkspaceScopeId()).catch(() => {});
           void saveWorkspaceArchiveToCloud(updated).catch(() => {});
           return updated;
         });
@@ -1935,20 +2069,90 @@ export const SaarApp: React.FC = () => {
       setStatusNote(
         `TRANSLATING (${languageHint === 'auto' ? 'AUTO' : languageHint} → ${lang.toUpperCase()})...`
       );
-      const trResult = await translateSaarTextWithMeta(
-        text,
-        selectedLangObj.code,
-        translationModelId,
-        languageHint,
-        controller.signal,
-        (meta: ModelExecutionMeta) => {
-          if (meta.displayLabel) {
-            setLastResolvedLcdLabel(meta.displayLabel);
-            setLastManthanLcdLabel(meta.displayLabel);
-          }
+      const onMetaUpdate = (meta: ModelExecutionMeta) => {
+        if (meta.displayLabel) {
+          setLastResolvedLcdLabel(meta.displayLabel);
+          setLastManthanLcdLabel(meta.displayLabel);
         }
-      );
+      };
+
+      const isDedicatedSarvam =
+        translationModelId.toLowerCase().includes('sarvam') ||
+        translationModelId.toLowerCase().includes('mayura');
+
+      const strictSystemPrompt = [
+        `You are an expert Indian-language translator.`,
+        selectedLangObj.strictRule,
+        `Preserve the exact meaning, Markdown formatting, headings, bullet points, and speaker labels.`,
+        `Output ONLY the translated text in ${selectedLangObj.label} (${selectedLangObj.nativeName}) with zero preamble or commentary.`
+      ].join(' ');
+
+      let trResult = isDedicatedSarvam
+        ? await translateSaarTextWithMeta(
+            text,
+            selectedLangObj.code,
+            translationModelId,
+            languageHint,
+            controller.signal,
+            onMetaUpdate
+          )
+        : await runSaarGenerateWithMeta(
+            translationModelId,
+            strictSystemPrompt,
+            text,
+            controller.signal,
+            onMetaUpdate
+          );
       if (controller.signal.aborted) return;
+
+      // Unicode script verification guard: catches models that drift (e.g., Marathi/Devanagari when Gujarati was requested)
+      let scriptCheck = verifyTranslationScript(trResult.text, selectedLangObj);
+      if (!scriptCheck.ok) {
+        const sarvamFallback = translationModels.find(
+          (m) =>
+            m.id !== translationModelId &&
+            (m.labId === 'sarvam' ||
+              m.id.toLowerCase().includes('sarvam') ||
+              m.id.toLowerCase().includes('mayura')) &&
+            yantraRegistry.isModelRunnable(m.id).ok
+        );
+
+        if (sarvamFallback) {
+          setStatusNote(
+            `SCRIPT MISMATCH DETECTED — Retrying ${lang.toUpperCase()} via ${sarvamFallback.label}...`
+          );
+          trResult = await translateSaarTextWithMeta(
+            text,
+            selectedLangObj.code,
+            sarvamFallback.id,
+            languageHint,
+            controller.signal,
+            onMetaUpdate
+          );
+          if (controller.signal.aborted) return;
+          scriptCheck = verifyTranslationScript(trResult.text, selectedLangObj);
+        } else {
+          setStatusNote(
+            `SCRIPT MISMATCH DETECTED — Retrying strictly in ${selectedLangObj.scriptName}...`
+          );
+          const retryPrompt = `${strictSystemPrompt} CRITICAL: Your previous attempt used the wrong script. Every non-English word MUST be written strictly in ${selectedLangObj.scriptName} (${selectedLangObj.nativeName}).`;
+          trResult = await runSaarGenerateWithMeta(
+            translationModelId,
+            retryPrompt,
+            text,
+            controller.signal,
+            onMetaUpdate
+          );
+          if (controller.signal.aborted) return;
+          scriptCheck = verifyTranslationScript(trResult.text, selectedLangObj);
+        }
+
+        if (!scriptCheck.ok) {
+          throw new Error(
+            `${scriptCheck.reason} Try switching Translation model to Sarvam Translate in Keys.`
+          );
+        }
+      }
 
       const translated = trResult.text;
       const trDisplayLabel = trResult.meta.displayLabel || translationModelId;
@@ -3578,7 +3782,7 @@ export const SaarApp: React.FC = () => {
           <div style={{ marginBottom: 20 }}>
             <YantraKeyringPanel
               onVaultChange={syncModelsFromVault}
-              onSwitchWorkspace={() => setEntryGate('workspace')}
+              onSwitchWorkspace={() => { resetInMemoryWorkspaceView(); setEntryGate('workspace'); }}
               onOpenUnlockModal={(reason) =>
                 openKeyVaultUnlockPrompt(
                   reason || 'Unlock your Ecosystem Key Vault to manage keys and cloud models.'
