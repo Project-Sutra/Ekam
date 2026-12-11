@@ -190,7 +190,7 @@ jobs:
               manifest.write_text(text, encoding="utf-8")
           PY
 
-      - name: Wire Native Share-to-Saar Stream Bridge in MainActivity.java
+      - name: Wire Native Share-to-Saar & Print-to-PDF Bridges in MainActivity.java
         working-directory: saar
         run: |
           python3 - <<'PY'
@@ -207,13 +207,18 @@ jobs:
 
           java_src = f"""package {pkg_name};
 
+          import android.content.Context;
           import android.content.Intent;
           import android.database.Cursor;
           import android.net.Uri;
           import android.os.Bundle;
+          import android.print.PrintAttributes;
+          import android.print.PrintDocumentAdapter;
+          import android.print.PrintManager;
           import android.provider.OpenableColumns;
           import android.webkit.JavascriptInterface;
           import android.webkit.WebView;
+          import android.webkit.WebViewClient;
           import com.getcapacitor.BridgeActivity;
           import org.json.JSONObject;
           import java.io.File;
@@ -223,11 +228,12 @@ jobs:
 
           public class MainActivity extends BridgeActivity {{
               private final ConcurrentLinkedQueue<String> sharedAudioQueue = new ConcurrentLinkedQueue<>();
+              private WebView activePrintWebView = null;
 
               @Override
               public void onCreate(Bundle savedInstanceState) {{
                   super.onCreate(savedInstanceState);
-                  registerShareJsBridge();
+                  registerNativeBridges();
                   handleShareIntent(getIntent());
               }}
 
@@ -238,11 +244,12 @@ jobs:
                   handleShareIntent(intent);
               }}
 
-              private void registerShareJsBridge() {{
+              private void registerNativeBridges() {{
                   try {{
                       if (this.bridge != null && this.bridge.getWebView() != null) {{
                           WebView webView = this.bridge.getWebView();
                           webView.addJavascriptInterface(new ShareJsBridge(), "SaarShareBridge");
+                          webView.addJavascriptInterface(new PrintJsBridge(), "SaarPrintBridge");
                       }}
                   }} catch (Exception ignored) {{}}
               }}
@@ -252,6 +259,37 @@ jobs:
                   public String popSharedAudio() {{
                       String next = sharedAudioQueue.poll();
                       return next != null ? next : "";
+                  }}
+              }}
+
+              private class PrintJsBridge {{
+                  @JavascriptInterface
+                  public void printHtml(final String html, final String jobName) {{
+                      final String safeJob = (jobName != null && !jobName.trim().isEmpty())
+                          ? jobName.trim()
+                          : "Saar Document";
+                      runOnUiThread(() -> {{
+                          try {{
+                              WebView printView = new WebView(MainActivity.this);
+                              printView.getSettings().setJavaScriptEnabled(false);
+                              printView.getSettings().setAllowFileAccess(false);
+                              printView.setWebViewClient(new WebViewClient() {{
+                                  @Override
+                                  public void onPageFinished(WebView view, String url) {{
+                                      try {{
+                                          PrintManager printManager = (PrintManager) MainActivity.this.getSystemService(Context.PRINT_SERVICE);
+                                          if (printManager != null) {{
+                                              PrintDocumentAdapter adapter = view.createPrintDocumentAdapter(safeJob);
+                                              printManager.print(safeJob, adapter, new PrintAttributes.Builder().build());
+                                          }}
+                                      }} catch (Exception ignored) {{}}
+                                      activePrintWebView = null;
+                                  }}
+                              }});
+                              activePrintWebView = printView;
+                              printView.loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null);
+                          }} catch (Exception ignored) {{}}
+                      }});
                   }}
               }}
 
@@ -327,11 +365,10 @@ jobs:
               }}
           }}
           """
-          # Remove common 10-space leading indentation from triple-quoted python string
           lines = java_src.splitlines()
           cleaned = "\n".join([lines[0]] + [l[10:] if l.startswith("          ") else l for l in lines[1:]]) + "\n"
           main_act.write_text(cleaned, encoding="utf-8")
-          print(f"Injected SaarShareBridge into {main_act} (package={pkg_name})")
+          print(f"Injected SaarShareBridge + SaarPrintBridge into {main_act} (package={pkg_name})")
           PY
 
       - name: Wire Locked Saar APK Adaptive & Legacy Launcher Icons
