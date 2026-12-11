@@ -40,6 +40,10 @@ export interface AudioRecordItem {
   sizeBytes: number;
   /** Relative path in Capacitor Filesystem (Directory.Data) when saved natively */
   storagePath?: string;
+  /** Cloud file ID (Google Drive / OneDrive) for reliable deletion & pruning */
+  cloudFileId?: string;
+  /** Uploaded filename inside the cloud Workspace folder (e.g. tape-aud_123.wav) */
+  cloudFileName?: string;
   /** Runtime-only playback URL (never persisted as huge Base64 in Preferences) */
   dataUrlOrBlobUrl?: string;
   transcriptHint?: string;
@@ -103,4 +107,14 @@ export interface SaarVaultState {
   shrutis: ShrutiArtifact[];
   smarans: SmaranArtifact[];
   mannans: MannanSynthesis[];
+  /**
+   * Tombstone map of permanently deleted item IDs & cloud references -> ISO timestamp.
+   * Ensures deleted tapes and artifacts never reappear after cloud sync / reload.
+   */
+  deletedIds?: Record<string, string>;
+  /**
+   * Map of audio IDs whose raw audio binary was intentionally purged (keeping transcripts/reflections) -> ISO timestamp.
+   * Prevents cloud sync from restoring purged raw audio bytes or re-discovering deleted audio blobs.
+   */
+  purgedAudioIds?: Record<string, string>;
 }
