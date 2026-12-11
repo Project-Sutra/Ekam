@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ModelSpec,
   VaultPanel,
+  YantraSealMark,
 } from '@project-yantra/yantra-sdk';
 import {
   yantraAuth as saarAuth,
@@ -80,7 +81,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
   const isUnlocked = vaultStatus === 'unlocked';
   const isSharedReadOnly = isUnlocked && saarVault.getRole() !== 'owner';
   const canEditWorkspace = !isSharedReadOnly;
-  const savedVaultDescriptors = saarVault.listVaultDescriptors();
+  const savedVaultDescriptors = saarVault.listVaultDescriptorsForProvider();
   const activeVaultDesc = saarVault.getActiveVaultDescriptor();
   const liveVaultCfg = saarVault.getKeyVaultStorageConfig();
 
@@ -300,6 +301,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
           padding: '12px 14px',
           borderRadius: '10px',
           border: '1px solid var(--deck-border)',
+          borderTop: '3px solid var(--agni-vermilion)',
           background: 'var(--paper-bg)',
         }}
       >
@@ -312,7 +314,9 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
             gap: '10px',
           }}
         >
-          <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+            <YantraSealMark size={30} />
+            <div style={{ minWidth: 0 }}>
             <div
               style={{
                 fontFamily: 'var(--font-mono)',
@@ -339,6 +343,7 @@ export const YantraKeyringPanel: React.FC<YantraKeyringPanelProps> = ({
               <span style={{ fontSize: '13px', color: 'var(--ink-muted)' }}>
                 ({vaultStateBadge})
               </span>
+            </div>
             </div>
           </div>
 
