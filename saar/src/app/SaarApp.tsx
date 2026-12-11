@@ -458,6 +458,57 @@ export const SaarApp: React.FC = () => {
     };
   }, []);
 
+  // Wire Android native Back button / gesture so menus, modals, and tabs unwind cleanly
+  const backStateRef = useRef({
+    openMenuId: null as string | null,
+    deleteTargetAudio: null as AudioRecordItem | null,
+    isVaultModalOpen: false,
+    isKshanSyncOpen: false,
+    isFolioExpanded: false,
+    activeTab: 'vault' as ActiveTab,
+    entryGate: 'app' as EntryGate
+  });
+  backStateRef.current = {
+    openMenuId,
+    deleteTargetAudio,
+    isVaultModalOpen,
+    isKshanSyncOpen,
+    isFolioExpanded,
+    activeTab,
+    entryGate
+  };
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let backHandle: { remove: () => Promise<void> } | null = null;
+    void CapacitorApp.addListener('backButton', () => {
+      const s = backStateRef.current;
+      if (s.openMenuId) {
+        setOpenMenuId(null);
+      } else if (s.deleteTargetAudio) {
+        setDeleteTargetAudio(null);
+      } else if (s.isVaultModalOpen) {
+        setIsVaultModalOpen(false);
+        setVaultModalReason('');
+      } else if (s.isKshanSyncOpen) {
+        setIsKshanSyncOpen(false);
+      } else if (s.isFolioExpanded) {
+        setIsFolioExpanded(false);
+      } else if (s.entryGate === 'app' && s.activeTab !== 'vault') {
+        setActiveTab('vault');
+      } else {
+        void CapacitorApp.minimizeApp?.().catch(() => {});
+      }
+    })
+      .then((h) => {
+        backHandle = h;
+      })
+      .catch(() => {});
+    return () => {
+      void backHandle?.remove();
+    };
+  }, []);
+
   function openKeyVaultUnlockPrompt(reason: string) {
     setVaultModalReason(reason);
     setIsVaultModalOpen(true);
