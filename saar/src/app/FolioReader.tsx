@@ -8,6 +8,9 @@ export interface FolioRunItem {
   id: string;
   label: string;
   text: string;
+  /** Optional resolved model badge (e.g. "<resolved-model> (OR)" on OpenRouter calls) */
+  modelBadge?: string;
+  isOpenRouter?: boolean;
   actions?: React.ReactNode;
   speakerRoster?: React.ReactNode;
 }
@@ -30,18 +33,30 @@ const SHEET_ORDER: { id: FolioSheet; code: string; label: string }[] = [
   { id: 'mannan', code: '03', label: 'MANNAN' }
 ];
 
-function paginateText(text: string, charsPerPage: number): string[] {
+interface PaginatedResult {
+  pages: string[];
+  /** Starting character offset of each page in the cleaned text (used to keep place across Fold transitions) */
+  offsets: number[];
+}
+
+function paginateText(text: string, charsPerPage: number): PaginatedResult {
   const cleaned = text.trim();
-  if (!cleaned) return [''];
-  if (cleaned.length <= charsPerPage) return [cleaned];
+  if (!cleaned) return { pages: [''], offsets: [0] };
+  if (cleaned.length <= charsPerPage) return { pages: [cleaned], offsets: [0] };
 
   const blocks = cleaned.split(/\n+/).map((b) => b.trim()).filter(Boolean);
   const pages: string[] = [];
+  const offsets: number[] = [];
   let current = '';
+  let consumedChars = 0;
+  let currentStartOffset = 0;
 
   const flush = () => {
     if (current.trim()) {
       pages.push(current.trim());
+      offsets.push(currentStartOffset);
+      consumedChars += current.length;
+      currentStartOffset = consumedChars;
       current = '';
     }
   };
@@ -83,8 +98,12 @@ function paginateText(text: string, charsPerPage: number): string[] {
   }
 
   flush();
-  return pages.length > 0 ? pages : [''];
+  return pages.length > 0 ? { pages, offsets } : { pages: [''], offsets: [0] };
 }
+
+type TurnAnimState = 'idle' | 'turning-next' | 'turning-prev' | 'snap-back';
+
+const TURN_COMMIT_MS = 280;
 
 export const FolioReader: React.FC<FolioReaderProps> = ({
   shrutiRuns,
@@ -99,11 +118,18 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
   const [readingMode, setReadingMode] = useState<ReadingMode>('folio');
   const [pageIndex, setPageIndex] = useState(0);
   const [selectedRunIdx, setSelectedRunIdx] = useState(0);
-  const [turnDir, setTurnDir] = useState<'forward' | 'backward'>('forward');
-  const [flipKey, setFlipKey] = useState(0);
-  const [dragTiltDeg, setDragTiltDeg] = useState(0);
+  const [turnAnim, setTurnAnim] = useState<TurnAnimState>('idle');
+  const [dragProgress, setDragProgress] = useState(0); // -1 (dragging next/left) .. 0 .. +1 (dragging prev/right)
+  const [isDragging, setIsDragging] = useState(false);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
+  const touchStartTime = useRef<number>(0);
+  const dragAxisLocked = useRef<'x' | 'y' | null>(null);
+  const commitTimerRef = useRef<number | null>(null);
+  const prevFormFactorRef = useRef<FormFactor>(formFactor);
+  const anchorCharOffsetRef = useRef<number>(0);
 
   const runs = singleSheetLabel
     ? mannanRuns
@@ -113,18 +139,12 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
     ? smaranRuns
     : mannanRuns;
 
-  useEffect(() => {
-    setSelectedRunIdx(0);
-    setPageIndex(0);
-    setDragTiltDeg(0);
-  }, [activeSheet, runs.length]);
-
   const activeRun = runs[Math.min(selectedRunIdx, Math.max(0, runs.length - 1))];
   const sheetText = activeRun?.text || '';
 
-  const charsPerPage = formFactor === 'console' ? 880 : 560;
+  const charsPerPage = formFactor === 'console' ? 880 : 540;
 
-  const pages = useMemo(
+  const { pages, offsets } = useMemo(
     () => paginateText(sheetText, charsPerPage),
     [sheetText, charsPerPage]
   );
@@ -132,29 +152,111 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
   const safePage = Math.min(pageIndex, Math.max(0, pages.length - 1));
   const sheetIdx = SHEET_ORDER.findIndex((s) => s.id === activeSheet);
 
+  // Keep character anchor updated whenever user is settled on a page
+  useEffect(() => {
+    anchorCharOffsetRef.current = offsets[safePage] ?? 0;
+  }, [offsets, safePage]);
+
+  // Preserve reading position proportionally when Pixel Fold folds/unfolds between pocket <-> console
+  useEffect(() => {
+    if (prevFormFactorRef.current === formFactor) return;
+    prevFormFactorRef.current = formFactor;
+
+    if (commitTimerRef.current) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    setIsDragging(false);
+    setDragProgress(0);
+    setTurnAnim('idle');
+
+    const targetChar = anchorCharOffsetRef.current;
+    let bestPage = 0;
+    for (let i = 0; i < offsets.length; i++) {
+      if (offsets[i] <= targetChar) bestPage = i;
+      else break;
+    }
+    setPageIndex(bestPage);
+  }, [formFactor, offsets]);
+
+  // Reset cleanly on sheet or run list change
+  useEffect(() => {
+    if (commitTimerRef.current) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    setSelectedRunIdx(0);
+    setPageIndex(0);
+    anchorCharOffsetRef.current = 0;
+    setDragProgress(0);
+    setIsDragging(false);
+    setTurnAnim('idle');
+  }, [activeSheet, runs.length]);
+
+  useEffect(() => {
+    return () => {
+      if (commitTimerRef.current) window.clearTimeout(commitTimerRef.current);
+    };
+  }, []);
+
   const selectSheet = (sheet: FolioSheet) => {
     onChangeSheet(sheet);
     setSelectedRunIdx(0);
     setPageIndex(0);
-    setTurnDir('forward');
-    setFlipKey((k) => k + 1);
+    anchorCharOffsetRef.current = 0;
+    setDragProgress(0);
+    setIsDragging(false);
+    setTurnAnim('idle');
   };
 
-  const goToPage = (nextPage: number) => {
-    const clamped = Math.max(0, Math.min(pages.length - 1, nextPage));
-    if (clamped !== safePage) {
-      setTurnDir(clamped > safePage ? 'forward' : 'backward');
-      setPageIndex(clamped);
-      setFlipKey((k) => k + 1);
+  const triggerPageTurn = (direction: 'next' | 'prev') => {
+    const nextIdx = direction === 'next' ? safePage + 1 : safePage - 1;
+    if (nextIdx < 0 || nextIdx >= pages.length) {
+      setDragProgress(0);
+      setIsDragging(false);
+      setTurnAnim('idle');
+      return;
     }
-    setDragTiltDeg(0);
+    if (commitTimerRef.current) {
+      window.clearTimeout(commitTimerRef.current);
+    }
+    setIsDragging(false);
+    setTurnAnim(direction === 'next' ? 'turning-next' : 'turning-prev');
+    setDragProgress(direction === 'next' ? -1 : 1);
+
+    commitTimerRef.current = window.setTimeout(() => {
+      commitTimerRef.current = null;
+      setPageIndex(nextIdx);
+      setDragProgress(0);
+      setTurnAnim('idle');
+    }, TURN_COMMIT_MS);
+  };
+
+  const resetDragSnapBack = () => {
+    setIsDragging(false);
+    if (Math.abs(dragProgress) > 0.01) {
+      setTurnAnim('snap-back');
+      setDragProgress(0);
+      if (commitTimerRef.current) window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = window.setTimeout(() => {
+        commitTimerRef.current = null;
+        setTurnAnim('idle');
+      }, 220);
+    } else {
+      setDragProgress(0);
+      setTurnAnim('idle');
+    }
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (readingMode !== 'folio' || pages.length <= 1) return;
+    if (readingMode !== 'folio' || pages.length <= 1 || turnAnim === 'turning-next' || turnAnim === 'turning-prev') {
+      return;
+    }
     const t = e.touches[0];
     touchStartX.current = t.clientX;
     touchStartY.current = t.clientY;
+    touchStartTime.current = performance.now();
+    dragAxisLocked.current = null;
   };
 
   const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -163,42 +265,102 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
     const t = e.touches[0];
     const dx = t.clientX - touchStartX.current;
     const dy = t.clientY - touchStartY.current;
-    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
-      // Interactive live page-fold tilt following finger drag
-      const normalized = Math.max(-1, Math.min(1, dx / 180));
-      setDragTiltDeg(normalized * 24);
+
+    if (!dragAxisLocked.current) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      dragAxisLocked.current = Math.abs(dx) > Math.abs(dy) * 1.15 ? 'x' : 'y';
     }
+    if (dragAxisLocked.current !== 'x') return;
+
+    // Boundary resistance when dragging past first or last page
+    const canGoNext = safePage < pages.length - 1;
+    const canGoPrev = safePage > 0;
+    const stageWidth = Math.max(220, stageRef.current?.clientWidth || 320);
+    let progress = dx / (stageWidth * 0.72);
+    if (progress < 0 && !canGoNext) progress *= 0.18;
+    if (progress > 0 && !canGoPrev) progress *= 0.18;
+    progress = Math.max(-1, Math.min(1, progress));
+
+    setIsDragging(true);
+    setTurnAnim('idle');
+    setDragProgress(progress);
   };
 
   const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (readingMode !== 'folio' || pages.length <= 1) {
-      setDragTiltDeg(0);
-      return;
-    }
     if (touchStartX.current === null || touchStartY.current === null) {
-      setDragTiltDeg(0);
+      resetDragSnapBack();
       return;
     }
     const t = e.changedTouches[0];
     const dx = t.clientX - touchStartX.current;
-    const dy = t.clientY - touchStartY.current;
+    const dt = Math.max(16, performance.now() - touchStartTime.current);
+    const velocity = Math.abs(dx) / dt; // px/ms
+    const wasHorizontal = dragAxisLocked.current === 'x';
+
     touchStartX.current = null;
     touchStartY.current = null;
+    dragAxisLocked.current = null;
 
-    if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-      if (dx < 0) {
-        goToPage(safePage + 1);
-      } else {
-        goToPage(safePage - 1);
-      }
+    if (!wasHorizontal || readingMode !== 'folio' || pages.length <= 1) {
+      resetDragSnapBack();
+      return;
+    }
+
+    const shouldTurn = Math.abs(dragProgress) >= 0.22 || (velocity >= 0.42 && Math.abs(dx) >= 34);
+    if (shouldTurn && dx < 0 && safePage < pages.length - 1) {
+      triggerPageTurn('next');
+    } else if (shouldTurn && dx > 0 && safePage > 0) {
+      triggerPageTurn('prev');
     } else {
-      setDragTiltDeg(0);
+      resetDragSnapBack();
     }
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (readingMode !== 'folio' || pages.length <= 1) return;
+    if (e.key === 'ArrowRight' && safePage < pages.length - 1) {
+      e.preventDefault();
+      triggerPageTurn('next');
+    } else if (e.key === 'ArrowLeft' && safePage > 0) {
+      e.preventDefault();
+      triggerPageTurn('prev');
+    }
+  };
+
+  // Compute live 3D spine-hinged book leaf transform and peeking under-leaf
+  const isNextGesture = dragProgress < 0 || turnAnim === 'turning-next';
+  const isPrevGesture = dragProgress > 0 || turnAnim === 'turning-prev';
+  const absP = Math.min(1, Math.abs(dragProgress));
+
+  const peekingPageIndex = isNextGesture
+    ? Math.min(pages.length - 1, safePage + 1)
+    : isPrevGesture
+    ? Math.max(0, safePage - 1)
+    : safePage;
+
+  const showUnderLeaf =
+    readingMode === 'folio' &&
+    pages.length > 1 &&
+    (isDragging || turnAnim === 'turning-next' || turnAnim === 'turning-prev') &&
+    peekingPageIndex !== safePage;
+
+  // Next page peels forward around left spine (0 -> -108deg); Prev page folds in from left (-96deg -> 0)
+  const leafRotateY = isNextGesture
+    ? -absP * 108
+    : isPrevGesture
+    ? -(1 - absP) * 96
+    : 0;
+
+  const leafShadowOpacity = isNextGesture || isPrevGesture ? Math.min(0.28, absP * 0.28) : 0;
+  const topLeafContent = isPrevGesture && showUnderLeaf ? pages[peekingPageIndex] : pages[safePage];
+  const underLeafContent = isPrevGesture && showUnderLeaf ? pages[safePage] : pages[peekingPageIndex];
+
   return (
     <section
-      className={`saar-folio ${formFactor === 'console' ? 'saar-folio--console' : ''}`}
+      className={`saar-folio ${
+        formFactor === 'console' ? 'saar-folio--console' : 'saar-folio--pocket'
+      }`}
+      data-form-factor={formFactor}
       aria-label="Distillation Folio"
     >
       <div className="saar-folio-bar">
@@ -258,13 +420,26 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
                 onClick={() => {
                   setSelectedRunIdx(idx);
                   setPageIndex(0);
-                  setTurnDir('forward');
-                  setFlipKey((k) => k + 1);
+                  anchorCharOffsetRef.current = 0;
+                  setDragProgress(0);
+                  setTurnAnim('idle');
                 }}
               >
                 {r.label}
               </button>
             ))}
+            {activeRun.modelBadge && (
+              <span
+                className={`saar-folio-model-pill ${activeRun.isOpenRouter ? 'is-openrouter' : ''}`}
+                title={
+                  activeRun.isOpenRouter
+                    ? `Resolved via OpenRouter: ${activeRun.modelBadge}`
+                    : `Model: ${activeRun.modelBadge}`
+                }
+              >
+                {activeRun.modelBadge}
+              </span>
+            )}
           </div>
           {activeRun.actions && <div className="saar-run-actions">{activeRun.actions}</div>}
         </div>
@@ -273,41 +448,69 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
       {activeRun?.speakerRoster}
 
       <div
-        className={`saar-folio-page ${
+        ref={stageRef}
+        tabIndex={readingMode === 'folio' ? 0 : -1}
+        onKeyDown={handleKeyDown}
+        className={`saar-folio-page saar-folio-stage ${
           readingMode === 'scroll' ? 'is-scroll' : 'is-paged'
         }`}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
+        onTouchCancel={resetDragSnapBack}
       >
         {!activeRun ? (
           <p className="saar-folio-empty">
             {emptyPlaceholder ||
               (activeSheet === 'shruti'
-                ? 'No Shruti transcript yet. Flip the lever to record or import, then tap Run Active Tape.'
+                ? 'No Shruti transcript yet. Flip the lever to record or import, then tap Run Tape.'
                 : activeSheet === 'smaran'
-                ? 'No Smaran reflection yet. Run Active Tape with SHR+SMR or tap ⋯ → + Run Smaran.'
+                ? 'No Smaran reflection yet. Run Tape with SHR+SMR or tap ⋯ → + Run Smaran.'
                 : 'No Mannan synthesis linked to this tape yet. Turn the knob to MNN or open Manthan.')}
           </p>
         ) : readingMode === 'scroll' ? (
           <div className="saar-folio-body">{sheetText}</div>
         ) : (
-          <div
-            key={`${activeSheet}-${selectedRunIdx}-${safePage}-${flipKey}`}
-            className={`saar-folio-body saar-book-leaf is-${turnDir}`}
-            style={
-              dragTiltDeg !== 0
-                ? {
-                    transform: `perspective(1400px) rotateY(${dragTiltDeg}deg)`,
-                    boxShadow:
-                      dragTiltDeg < 0
-                        ? '-14px 4px 24px rgba(24, 20, 16, 0.14)'
-                        : '14px 4px 24px rgba(24, 20, 16, 0.14)'
-                  }
-                : undefined
-            }
-          >
-            {pages[safePage]}
+          <div className="saar-book-spread">
+            {showUnderLeaf && (
+              <div
+                className="saar-folio-underleaf"
+                aria-hidden="true"
+                style={{
+                  opacity: isPrevGesture ? 1 - absP * 0.25 : 0.72 + absP * 0.28,
+                }}
+              >
+                <div className="saar-folio-body">{underLeafContent}</div>
+                <div
+                  className="saar-underleaf-shade"
+                  style={{
+                    opacity: isPrevGesture ? absP * 0.26 : (1 - absP) * 0.26,
+                  }}
+                />
+              </div>
+            )}
+
+            <div
+              className={`saar-folio-topleaf ${
+                isDragging ? 'is-dragging' : ''
+              } ${turnAnim !== 'idle' ? `is-${turnAnim}` : ''}`}
+              style={{
+                transform: `rotateY(${leafRotateY.toFixed(2)}deg)`,
+                boxShadow:
+                  leafShadowOpacity > 0.01
+                    ? `${isNextGesture ? 14 : -14}px 8px 28px rgba(28, 30, 33, ${leafShadowOpacity.toFixed(2)})`
+                    : 'none',
+              }}
+            >
+              <div className="saar-folio-body">{topLeafContent}</div>
+              {leafShadowOpacity > 0.01 && (
+                <div
+                  className="saar-leaf-sheen"
+                  aria-hidden="true"
+                  style={{ opacity: Math.min(0.45, absP * 0.45) }}
+                />
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -344,8 +547,8 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
             <button
               type="button"
               className="saar-step-btn"
-              disabled={safePage === 0}
-              onClick={() => goToPage(safePage - 1)}
+              disabled={safePage === 0 || turnAnim !== 'idle'}
+              onClick={() => triggerPageTurn('prev')}
               aria-label="Previous page"
             >
               ‹ Prev
@@ -356,8 +559,8 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
             <button
               type="button"
               className="saar-step-btn"
-              disabled={safePage >= pages.length - 1}
-              onClick={() => goToPage(safePage + 1)}
+              disabled={safePage >= pages.length - 1 || turnAnim !== 'idle'}
+              onClick={() => triggerPageTurn('next')}
               aria-label="Next page"
             >
               Next ›

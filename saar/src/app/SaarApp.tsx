@@ -5,10 +5,13 @@ import { App as CapacitorApp } from '@capacitor/app';
 import {
   AuthGatePanel,
   KeyVaultUnlockModal,
-  WorkspaceGatePanel,
-  YantraModelAPI
+  WorkspaceGatePanel
 } from '@project-yantra/yantra-sdk';
-import { exportArtifactFormatted, ExportFormat } from '../common/exportFormats';
+import {
+  ExportArtifactMeta,
+  exportArtifactFormatted,
+  ExportFormat
+} from '../common/exportFormats';
 import {
   clearVaultState,
   deleteAudioFileFromDisk,
@@ -82,8 +85,9 @@ import { YantraKeyringPanel } from '../components/YantraKeyringPanel';
 import { AuthUserProfile, ProfileAvatar } from '../components/ProfileAvatar';
 import {
   getModelsForSaarStage,
-  runSaarGenerate,
-  translateSaarText,
+  ModelExecutionMeta,
+  runSaarGenerateWithMeta,
+  translateSaarTextWithMeta,
   yantraAuth,
   yantraRegistry
 } from '../services/yantra';
@@ -286,6 +290,8 @@ export const SaarApp: React.FC = () => {
   const [statusNote, setStatusNote] = useState<string>(
     'READY — Flip lever to REC/IMP or open Kshan Sync.'
   );
+  const [lastResolvedLcdLabel, setLastResolvedLcdLabel] = useState<string>('');
+  const [lastManthanLcdLabel, setLastManthanLcdLabel] = useState<string>('');
 
   // Bounded Brainstorming Chat state (Manthan / Mannan)
   const [chatTurns, setChatTurns] = useState<BrainstormTurn[]>([]);
@@ -397,6 +403,7 @@ export const SaarApp: React.FC = () => {
   useEffect(() => {
     setShowPlayer(false);
     setPlaybackUrl(null);
+    setLastResolvedLcdLabel('');
   }, [selectedAudioId]);
 
   useEffect(() => {
@@ -451,6 +458,7 @@ export const SaarApp: React.FC = () => {
         auth={yantraAuth}
         appTitle="Saar"
         appSubtitle="SHRUTI · SMARAN · MANNAN"
+        brandIcon={<SaarLogoMark size={42} customLogoUrl={customLogoUrl} />}
         onAuthenticated={() =>
           setEntryGate(yantraRegistry.getActiveWorkspace() ? 'app' : 'workspace')
         }
@@ -466,6 +474,7 @@ export const SaarApp: React.FC = () => {
         vaultManager={yantraRegistry}
         appTitle="Saar"
         appId="saar"
+        brandIcon={<SaarLogoMark size={38} customLogoUrl={customLogoUrl} />}
         onWorkspaceReady={() => {
           syncModelsFromVault();
           void syncWorkspaceArchive();
@@ -732,10 +741,15 @@ export const SaarApp: React.FC = () => {
     }
   }
 
-  async function handleFormattedExport(title: string, text: string, format: ExportFormat) {
+  async function handleFormattedExport(
+    title: string,
+    text: string,
+    format: ExportFormat,
+    meta?: ExportArtifactMeta
+  ) {
     setOpenMenuId(null);
     try {
-      const msg = await exportArtifactFormatted(title, text, format);
+      const msg = await exportArtifactFormatted(title, text, format, meta);
       setStatusNote(msg.toUpperCase());
     } catch (err) {
       setStatusNote(`Error: ${err instanceof Error ? err.message : 'Export failed'}`);
@@ -882,14 +896,30 @@ export const SaarApp: React.FC = () => {
       throw new Error('No keyed Smaran model available. Open Keys to select a model and enter its API key.');
     }
     const systemPrompt = `You are Saar Smaran. Distill this ${audio.posture.toUpperCase()} transcript into a clear, structured reflection with key takeaways, decisions, and open questions. Preserve nuance and Hinglish/Indic terms naturally.`;
-    const summary = await runSaarGenerate(model.id, systemPrompt, shrutiText, signal);
+    const result = await runSaarGenerateWithMeta(
+      model.id,
+      systemPrompt,
+      shrutiText,
+      signal,
+      (meta: ModelExecutionMeta) => {
+        if (meta.displayLabel) setLastResolvedLcdLabel(meta.displayLabel);
+      }
+    );
+    const displayLabel = result.meta.displayLabel || model.id;
+    setLastResolvedLcdLabel(displayLabel);
+    const titleSuffix = result.meta.isOpenRouter ? displayLabel : model.label;
     return {
       id: `smr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       audioId: audio.id,
       shrutiId,
       posture: audio.posture,
-      title: `${audio.title} · ${model.label}`,
-      summary,
+      title: `${audio.title} · ${titleSuffix}`,
+      summary: result.text,
+      requestedModelId: result.meta.requestedModelId,
+      resolvedModel: result.meta.resolvedModel,
+      isOpenRouter: result.meta.isOpenRouter,
+      modelDisplayLabel: displayLabel,
+      createdAtIso: new Date().toISOString(),
       createdAt: new Date().toISOString()
     } as unknown as SmaranArtifact;
   }
@@ -1106,6 +1136,7 @@ export const SaarApp: React.FC = () => {
               languageHint,
               whisperModel,
               enableDiarization,
+              signal,
               onProgress: (msg) => {
                 if (!signal.aborted) setStatusNote(msg);
               }
@@ -1137,6 +1168,7 @@ export const SaarApp: React.FC = () => {
               apiKey,
               languageHint,
               enableDiarization,
+              signal,
               onProgress: (msg) => {
                 if (!signal.aborted) setStatusNote(msg);
               }
@@ -1147,12 +1179,18 @@ export const SaarApp: React.FC = () => {
 
         if (signal.aborted) return;
 
+        if (shruti.modelDisplayLabel) {
+          setLastResolvedLcdLabel(shruti.modelDisplayLabel);
+        }
         afterShruti = {
           ...vault,
           shrutis: [shruti, ...vault.shrutis]
         };
         setActiveSheet('shruti');
-        await persist(afterShruti, `SHRUTI DONE via ${shruti.engineUsed}.`);
+        await persist(
+          afterShruti,
+          `SHRUTI DONE via ${shruti.modelDisplayLabel || shruti.engineUsed}.`
+        );
       }
 
       if (signal.aborted) return;
@@ -1174,30 +1212,45 @@ export const SaarApp: React.FC = () => {
           nextSmarans = [smaran, ...afterShruti.smarans];
         }
 
-        let completedEngineLabel = smModel?.label || shruti.engineUsed;
+        let completedEngineLabel =
+          (smaran.isOpenRouter ? smaran.modelDisplayLabel : undefined) ||
+          smModel?.label ||
+          shruti.modelDisplayLabel ||
+          shruti.engineUsed;
 
         if (runMode === 'all_3') {
           if (signal.aborted) return;
           const mnModel = yantraRegistry.getModel(activeMannanModelId);
           if (!mnModel) throw new Error('Select a keyed Mannan model first.');
           setStatusNote(`MANNAN: Synthesizing via ${mnModel.label}...`);
-          const bodyMarkdown = await runSaarGenerate(
+          const mannanRes = await runSaarGenerateWithMeta(
             mnModel.id,
             'You are Saar Mannan. Synthesize this reflection into a concise, high-signal executive digest in clean Markdown.',
             smaran.summary,
-            signal
+            signal,
+            (meta: ModelExecutionMeta) => {
+              if (meta.displayLabel) setLastResolvedLcdLabel(meta.displayLabel);
+            }
           );
           if (signal.aborted) return;
+          const mnDisplayLabel = mannanRes.meta.displayLabel || mnModel.id;
+          setLastResolvedLcdLabel(mnDisplayLabel);
+          const mnTitleSuffix = mannanRes.meta.isOpenRouter ? mnDisplayLabel : mnModel.label;
           const mannan = {
             id: `mnn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            title: `${audio.title} · ${mnModel.label}`,
-            bodyMarkdown,
+            title: `${audio.title} · ${mnTitleSuffix}`,
+            bodyMarkdown: mannanRes.text,
             sourceAudioIds: [audio.id],
+            requestedModelId: mannanRes.meta.requestedModelId,
+            resolvedModel: mannanRes.meta.resolvedModel,
+            isOpenRouter: mannanRes.meta.isOpenRouter,
+            modelDisplayLabel: mnDisplayLabel,
+            updatedAtIso: new Date().toISOString(),
             createdAt: new Date().toISOString()
           } as unknown as MannanSynthesis;
           nextMannans = [mannan, ...afterShruti.mannans];
           setTargetMannanId(mannan.id);
-          completedEngineLabel = mnModel.label;
+          completedEngineLabel = mnTitleSuffix;
         }
 
         if (signal.aborted) return;
@@ -1272,13 +1325,20 @@ export const SaarApp: React.FC = () => {
       chosenSmarans.forEach((s) => parts.push(`=== SMARAN (${s.title}) ===\n${s.summary}`));
       chosenPdfs.forEach((p) => parts.push(`=== DOCUMENT (${p.fileName}) ===\n${p.extractedText}`));
 
-      const bodyMarkdown = await runSaarGenerate(
+      const manthanRes = await runSaarGenerateWithMeta(
         mnModel.id,
         'You are Saar Manthan. Churn and synthesize all provided transcripts, reflections, and documents into one cohesive, deeply structured Markdown synthesis with themes, contradictions, insights, and next actions.',
         parts.join('\n\n'),
-        controller.signal
+        controller.signal,
+        (meta: ModelExecutionMeta) => {
+          if (meta.displayLabel) setLastManthanLcdLabel(meta.displayLabel);
+        }
       );
       if (controller.signal.aborted) return;
+
+      const mnDisplayLabel = manthanRes.meta.displayLabel || mnModel.id;
+      setLastManthanLcdLabel(mnDisplayLabel);
+      const mnLabelForTitle = manthanRes.meta.isOpenRouter ? mnDisplayLabel : mnModel.label;
 
       const sourceAudioIds = Array.from(
         new Set([
@@ -1296,9 +1356,14 @@ export const SaarApp: React.FC = () => {
         title:
           mixMode === 'existing' && existing
             ? existing.title
-            : `Manthan · ${mnModel.label} · ${new Date().toLocaleDateString()}`,
-        bodyMarkdown,
+            : `Manthan · ${mnLabelForTitle} · ${new Date().toLocaleDateString()}`,
+        bodyMarkdown: manthanRes.text,
         sourceAudioIds,
+        requestedModelId: manthanRes.meta.requestedModelId,
+        resolvedModel: manthanRes.meta.resolvedModel,
+        isOpenRouter: manthanRes.meta.isOpenRouter,
+        modelDisplayLabel: mnDisplayLabel,
+        updatedAtIso: new Date().toISOString(),
         createdAt: new Date().toISOString()
       } as unknown as MannanSynthesis;
 
@@ -1382,17 +1447,23 @@ export const SaarApp: React.FC = () => {
         .map((t) => `${t.role === 'user' ? 'USER' : 'SAAR'}: ${t.text}`)
         .join('\n\n');
 
-      const reply = await runSaarGenerate(
+      const chatRes = await runSaarGenerateWithMeta(
         mnModel.id,
         'You are Saar Manthan Brainstorming Partner. Stay strictly grounded in the provided Mannan synthesis and selected source artifacts. Be concise, incisive, and structured so the user can promote your response into a Mannan artifact if desired.',
         `${contextBlocks.join('\n\n')}\n\n=== BRAINSTORMING THREAD ===\n${historyText}`,
-        controller.signal
+        controller.signal,
+        (meta: ModelExecutionMeta) => {
+          if (meta.displayLabel) setLastManthanLcdLabel(meta.displayLabel);
+        }
       );
       if (controller.signal.aborted) return;
+      if (chatRes.meta.displayLabel) {
+        setLastManthanLcdLabel(chatRes.meta.displayLabel);
+      }
 
       setChatTurns((prev) => [
         ...prev,
-        { id: `ast_${Date.now()}`, role: 'assistant', text: reply }
+        { id: `ast_${Date.now()}`, role: 'assistant', text: chatRes.text }
       ]);
     } catch (err) {
       if (isAbortError(err) || controller.signal.aborted) {
@@ -1507,11 +1578,33 @@ export const SaarApp: React.FC = () => {
   );
   const kshanLinkState = kshanManifest?.linkState || 'disconnected';
 
+  const activeStageLatestMetaLabel =
+    activeSheet === 'shruti'
+      ? audioShrutis[0]?.isOpenRouter
+        ? audioShrutis[0]?.modelDisplayLabel
+        : undefined
+      : activeSheet === 'smaran'
+      ? audioSmarans[0]?.isOpenRouter
+        ? audioSmarans[0]?.modelDisplayLabel
+        : undefined
+      : audioMannans[0]?.isOpenRouter
+      ? audioMannans[0]?.modelDisplayLabel
+      : undefined;
+
   const vaultProviderLabel = (
+    lastResolvedLcdLabel ||
+    activeStageLatestMetaLabel ||
     activeShrutiModel?.label ||
     (vaultStatus === 'unconfigured' ? 'NO KEY VAULT' : isVaultUnlocked ? 'NO KEYED MODEL' : 'VAULT LOCKED')
   ).toUpperCase();
+
+  const latestManthanMetaLabel = vault.mannans[0]?.isOpenRouter
+    ? vault.mannans[0]?.modelDisplayLabel
+    : undefined;
+
   const manthanProviderLabel = (
+    lastManthanLcdLabel ||
+    latestManthanMetaLabel ||
     activeMannanModel?.label ||
     (vaultStatus === 'unconfigured' ? 'NO KEY VAULT' : isVaultUnlocked ? 'NO KEYED MODEL' : 'VAULT LOCKED')
   ).toUpperCase();
@@ -1552,34 +1645,46 @@ export const SaarApp: React.FC = () => {
       setStatusNote(
         `TRANSLATING (${languageHint === 'auto' ? 'AUTO' : languageHint} → ${lang.toUpperCase()})...`
       );
-      let translated: string;
-      if (translationModelId) {
-        const modelApi = new YantraModelAPI(yantraRegistry);
-        const translatePayload = {
-          modelCatalogId: translationModelId,
-          text,
-          targetLanguage: selectedLangObj.code,
-          sourceLanguage: languageHint,
-          signal: controller.signal
-        };
-        translated = await modelApi.translate(
-          translatePayload as Parameters<YantraModelAPI['translate']>[0]
-        );
-      } else {
-        translated = await translateSaarText(text, selectedLangObj.code, undefined, controller.signal);
-      }
+      const trResult = await translateSaarTextWithMeta(
+        text,
+        selectedLangObj.code,
+        translationModelId,
+        languageHint,
+        controller.signal,
+        (meta: ModelExecutionMeta) => {
+          if (meta.displayLabel) {
+            setLastResolvedLcdLabel(meta.displayLabel);
+            setLastManthanLcdLabel(meta.displayLabel);
+          }
+        }
+      );
       if (controller.signal.aborted) return;
+
+      const translated = trResult.text;
+      const trDisplayLabel = trResult.meta.displayLabel || translationModelId;
+      setLastResolvedLcdLabel(trDisplayLabel);
+      setLastManthanLcdLabel(trDisplayLabel);
+      const viaSuffix = trResult.meta.isOpenRouter ? ` via ${trDisplayLabel}` : '';
+      const trModelFields = {
+        requestedModelId: trResult.meta.requestedModelId,
+        resolvedModel: trResult.meta.resolvedModel,
+        isOpenRouter: trResult.meta.isOpenRouter,
+        modelDisplayLabel: trDisplayLabel,
+      };
+
       if (stage === 'shruti' && audioId) {
         const nextShruti = {
           id: `shr_tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           audioId,
           engineUsed: `${sourceTitle} · ${lang}`,
           transcript: translated,
+          ...trModelFields,
+          createdAtIso: new Date().toISOString(),
           createdAt: new Date().toISOString()
         } as unknown as ShrutiArtifact;
         await persist(
           { ...vault, shrutis: [nextShruti, ...vault.shrutis] },
-          `TRANSLATED SHRUTI INTO ${lang.toUpperCase()}.`
+          `TRANSLATED SHRUTI INTO ${lang.toUpperCase()}${viaSuffix}.`
         );
       } else if (stage === 'smaran' && audioId) {
         const nextSmaran = {
@@ -1589,11 +1694,13 @@ export const SaarApp: React.FC = () => {
           posture: 'swayam',
           title: `${sourceTitle} · ${lang}`,
           summary: translated,
+          ...trModelFields,
+          createdAtIso: new Date().toISOString(),
           createdAt: new Date().toISOString()
         } as unknown as SmaranArtifact;
         await persist(
           { ...vault, smarans: [nextSmaran, ...vault.smarans] },
-          `TRANSLATED SMARAN INTO ${lang.toUpperCase()}.`
+          `TRANSLATED SMARAN INTO ${lang.toUpperCase()}${viaSuffix}.`
         );
       } else {
         const nextMannan = {
@@ -1601,11 +1708,13 @@ export const SaarApp: React.FC = () => {
           title: `${sourceTitle} · ${lang}`,
           bodyMarkdown: translated,
           sourceAudioIds: audioId ? [audioId] : [],
+          ...trModelFields,
+          updatedAtIso: new Date().toISOString(),
           createdAt: new Date().toISOString()
         } as unknown as MannanSynthesis;
         await persist(
           { ...vault, mannans: [nextMannan, ...vault.mannans] },
-          `TRANSLATED MANNAN INTO ${lang.toUpperCase()}.`
+          `TRANSLATED MANNAN INTO ${lang.toUpperCase()}${viaSuffix}.`
         );
       }
     } catch (err) {
@@ -1622,19 +1731,26 @@ export const SaarApp: React.FC = () => {
     }
   }
 
-  function renderExportMenu(menuKey: string, title: string, content: string, stage: FolioSheet) {
+  function renderExportMenu(
+    menuKey: string,
+    title: string,
+    content: string,
+    stage: FolioSheet,
+    modelDisplayLabel?: string
+  ) {
     if (openMenuId !== menuKey) return null;
+    const exportMeta: ExportArtifactMeta = { modelDisplayLabel, stage };
     return (
       <div className="saar-menu" onClick={(e) => e.stopPropagation()}>
-        <button className="saar-menu-item" onClick={() => handleFormattedExport(title, content, 'txt')}>
+        <button className="saar-menu-item" onClick={() => handleFormattedExport(title, content, 'txt', exportMeta)}>
           <span>Plain Text</span>
           <small>.TXT</small>
         </button>
-        <button className="saar-menu-item" onClick={() => handleFormattedExport(title, content, 'docx')}>
+        <button className="saar-menu-item" onClick={() => handleFormattedExport(title, content, 'docx', exportMeta)}>
           <span>Word Document</span>
           <small>.DOCX</small>
         </button>
-        <button className="saar-menu-item" onClick={() => handleFormattedExport(title, content, 'pdf')}>
+        <button className="saar-menu-item" onClick={() => handleFormattedExport(title, content, 'pdf', exportMeta)}>
           <span>PDF Document</span>
           <small>.PDF</small>
         </button>
@@ -1675,6 +1791,8 @@ export const SaarApp: React.FC = () => {
           id: sh.id,
           label: sh.engineUsed,
           text: resolvedText,
+          modelBadge: sh.modelDisplayLabel,
+          isOpenRouter: Boolean(sh.isOpenRouter),
           speakerRoster:
             speakers.length > 0 ? (
               <div className="saar-speaker-bar" aria-label="Samwad Speakers">
@@ -1722,7 +1840,8 @@ export const SaarApp: React.FC = () => {
                   expKey,
                   `Shruti_${sh.engineUsed}_${activeAudio.title}`,
                   resolvedText,
-                  'shruti'
+                  'shruti',
+                  sh.modelDisplayLabel
                 )}
               </div>
               <div className="saar-menu-wrap">
@@ -1766,6 +1885,8 @@ export const SaarApp: React.FC = () => {
       id: sm.id,
       label: sm.title,
       text: sm.summary,
+      modelBadge: sm.modelDisplayLabel,
+      isOpenRouter: Boolean(sm.isOpenRouter),
       actions: (
         <>
           <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Smaran', sm.summary)}>
@@ -1788,7 +1909,7 @@ export const SaarApp: React.FC = () => {
             >
               Export ▾
             </button>
-            {renderExportMenu(expKey, sm.title, sm.summary, 'smaran')}
+            {renderExportMenu(expKey, sm.title, sm.summary, 'smaran', sm.modelDisplayLabel)}
           </div>
           <div className="saar-menu-wrap">
             <button
@@ -1822,6 +1943,8 @@ export const SaarApp: React.FC = () => {
       id: mn.id,
       label: mn.title,
       text: mn.bodyMarkdown,
+      modelBadge: mn.modelDisplayLabel,
+      isOpenRouter: Boolean(mn.isOpenRouter),
       actions: (
         <>
           <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Mannan', mn.bodyMarkdown)}>
@@ -1844,7 +1967,7 @@ export const SaarApp: React.FC = () => {
             >
               Export ▾
             </button>
-            {renderExportMenu(expKey, mn.title, mn.bodyMarkdown, 'mannan')}
+            {renderExportMenu(expKey, mn.title, mn.bodyMarkdown, 'mannan', mn.modelDisplayLabel)}
           </div>
         </>
       )
@@ -1858,6 +1981,8 @@ export const SaarApp: React.FC = () => {
       id: m.id,
       label: m.title,
       text: m.bodyMarkdown,
+      modelBadge: m.modelDisplayLabel,
+      isOpenRouter: Boolean(m.isOpenRouter),
       actions: (
         <>
           <button className="saar-btn saar-btn-sm" onClick={() => handleCopyText('Mannan', m.bodyMarkdown)}>
@@ -1880,7 +2005,7 @@ export const SaarApp: React.FC = () => {
             >
               Export ▾
             </button>
-            {renderExportMenu(expKey, m.title, m.bodyMarkdown, 'mannan')}
+            {renderExportMenu(expKey, m.title, m.bodyMarkdown, 'mannan', m.modelDisplayLabel)}
           </div>
           <div className="saar-menu-wrap">
             <button
@@ -1916,7 +2041,7 @@ export const SaarApp: React.FC = () => {
     >
       <header className="saar-topbar">
         <div className="saar-brand">
-          <SaarLogoMark size={30} customLogoUrl={customLogoUrl} />
+          <SaarLogoMark size={34} customLogoUrl={customLogoUrl} />
           <div>
             <h1 className="saar-title">Saar</h1>
             <p className="saar-subtitle">Shruti · Smaran · Mannan</p>
