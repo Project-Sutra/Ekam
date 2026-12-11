@@ -208,6 +208,12 @@ async function runMultipartSttParallel(
   const isDictate = isSarvam && modelId.toLowerCase().startsWith('dictate');
   const isOpenRouter = detectOpenRouter(family, cleanBase, modelId);
 
+  if (isOpenRouter) {
+    throw new Error(
+      `OpenRouter (${modelId}) does not expose an /audio/transcriptions STT endpoint for Shruti. Select a speech-to-text model such as Sarvam (saaras:v4 / dictate-v1), Google Gemini (gemini-transcribe-1), or Whisper.`
+    );
+  }
+
   const endpoint =
     cleanBase.endsWith('/speech-to-text') ||
     cleanBase.endsWith('/v2/dictate') ||
