@@ -123,6 +123,26 @@ jobs:
             exit 1
           fi
 
+      - name: Ensure RECORD_AUDIO permission in AndroidManifest.xml
+        working-directory: saar
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text(encoding="utf-8")
+          perms = [
+              '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
+              '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
+          ]
+          for p in perms:
+              if p not in text:
+                  text = text.replace("<manifest ", "<manifest ", 1)
+                  if "<application" in text:
+                      text = text.replace("<application", p + "\n    <application", 1)
+          manifest.write_text(text, encoding="utf-8")
+          print("Verified RECORD_AUDIO permission in AndroidManifest.xml")
+          PY
+
       - name: Register saar:// OAuth Deep-Link in AndroidManifest.xml
         working-directory: saar
         run: |
