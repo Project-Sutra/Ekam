@@ -54,7 +54,16 @@ export interface PdfSourceItem {
   addedAtIso: string;
 }
 
-export interface ShrutiArtifact {
+export interface ArtifactModelMeta {
+  requestedModelId?: string;
+  /** Actual resolved model ID reported by provider response.model or streaming chunk.model */
+  resolvedModel?: string;
+  isOpenRouter?: boolean;
+  /** Formatted pill/LCD display label, e.g. "<resolved-model> (OR)" on OpenRouter calls */
+  modelDisplayLabel?: string;
+}
+
+export interface ShrutiArtifact extends ArtifactModelMeta {
   id: string;
   audioId: string;
   tier: LadderTier;
@@ -64,7 +73,7 @@ export interface ShrutiArtifact {
   createdAtIso: string;
 }
 
-export interface SmaranArtifact {
+export interface SmaranArtifact extends ArtifactModelMeta {
   id: string;
   audioId: string;
   shrutiId: string;
@@ -77,7 +86,7 @@ export interface SmaranArtifact {
   createdAtIso: string;
 }
 
-export interface MannanSynthesis {
+export interface MannanSynthesis extends ArtifactModelMeta {
   id: string;
   title: string;
   tier: LadderTier;
