@@ -101,6 +101,134 @@ function paginateText(text: string, charsPerPage: number): PaginatedResult {
   return pages.length > 0 ? { pages, offsets } : { pages: [''], offsets: [0] };
 }
 
+
+function renderInlineProse(line: string, keyPrefix: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const regex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+
+  while ((match = regex.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(line.slice(lastIndex, match.index));
+    }
+    const raw = match[0];
+    if (raw.startsWith('**') && raw.endsWith('**')) {
+      nodes.push(<strong key={`${keyPrefix}-b-${idx++}`}>{raw.slice(2, -2)}</strong>);
+    } else if (raw.startsWith('*') && raw.endsWith('*')) {
+      nodes.push(<em key={`${keyPrefix}-i-${idx++}`}>{raw.slice(1, -1)}</em>);
+    } else if (raw.startsWith('`') && raw.endsWith('`')) {
+      nodes.push(
+        <code key={`${keyPrefix}-c-${idx++}`} className="saar-md-code">
+          {raw.slice(1, -1)}
+        </code>
+      );
+    }
+    lastIndex = regex.lastIndex;
+  }
+
+  if (lastIndex < line.length) {
+    nodes.push(line.slice(lastIndex));
+  }
+  return nodes.length > 0 ? nodes : [line];
+}
+
+const FolioProseContent: React.FC<{ text: string }> = ({ text }) => {
+  const blocks = useMemo(() => {
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    const out: React.ReactNode[] = [];
+    let ulItems: React.ReactNode[] = [];
+    let olItems: React.ReactNode[] = [];
+    let keyIdx = 0;
+
+    const flushLists = () => {
+      if (ulItems.length > 0) {
+        out.push(<ul key={`ul-${keyIdx++}`}>{ulItems}</ul>);
+        ulItems = [];
+      }
+      if (olItems.length > 0) {
+        out.push(<ol key={`ol-${keyIdx++}`}>{olItems}</ol>);
+        olItems = [];
+      }
+    };
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        flushLists();
+        continue;
+      }
+
+      if (/^[-*_]{3,}$/.test(trimmed)) {
+        flushLists();
+        out.push(<hr key={`hr-${keyIdx++}`} />);
+        continue;
+      }
+
+      const speakerMatch = trimmed.match(/^\[([^\]]+)\]\s*(.*)$/);
+      if (speakerMatch) {
+        flushLists();
+        out.push(
+          <div key={`spk-${keyIdx++}`} className="saar-md-speaker-turn">
+            <span className="saar-md-speaker-badge">{speakerMatch[1]}</span>
+            <span>{renderInlineProse(speakerMatch[2], `sp-${keyIdx}`)}</span>
+          </div>
+        );
+        continue;
+      }
+
+      const hMatch = trimmed.match(/^(#{1,3})\s+(.*)$/);
+      if (hMatch) {
+        flushLists();
+        const level = hMatch[1].length;
+        const content = renderInlineProse(hMatch[2], `h-${keyIdx}`);
+        if (level === 1) out.push(<h2 key={`h2-${keyIdx++}`}>{content}</h2>);
+        else if (level === 2) out.push(<h3 key={`h3-${keyIdx++}`}>{content}</h3>);
+        else out.push(<h4 key={`h4-${keyIdx++}`}>{content}</h4>);
+        continue;
+      }
+
+      const bqMatch = trimmed.match(/^>\s+(.*)$/);
+      if (bqMatch) {
+        flushLists();
+        out.push(
+          <blockquote key={`bq-${keyIdx++}`}>
+            {renderInlineProse(bqMatch[1], `bq-${keyIdx}`)}
+          </blockquote>
+        );
+        continue;
+      }
+
+      const ulMatch = trimmed.match(/^[-*•]\s+(.*)$/);
+      if (ulMatch) {
+        if (olItems.length > 0) flushLists();
+        ulItems.push(
+          <li key={`uli-${keyIdx++}`}>{renderInlineProse(ulMatch[1], `ul-${keyIdx}`)}</li>
+        );
+        continue;
+      }
+
+      const olMatch = trimmed.match(/^\d+\.\s+(.*)$/);
+      if (olMatch) {
+        if (ulItems.length > 0) flushLists();
+        olItems.push(
+          <li key={`oli-${keyIdx++}`}>{renderInlineProse(olMatch[1], `ol-${keyIdx}`)}</li>
+        );
+        continue;
+      }
+
+      flushLists();
+      out.push(<p key={`p-${keyIdx++}`}>{renderInlineProse(trimmed, `p-${keyIdx}`)}</p>);
+    }
+
+    flushLists();
+    return out;
+  }, [text]);
+
+  return <div className="saar-folio-body saar-folio-md">{blocks}</div>;
+};
+
 type TurnAnimState = 'idle' | 'turning-next' | 'turning-prev' | 'snap-back';
 
 const TURN_COMMIT_MS = 280;
@@ -469,7 +597,7 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
                 : 'No Mannan synthesis linked to this tape yet. Turn the knob to MNN or open Manthan.')}
           </p>
         ) : readingMode === 'scroll' ? (
-          <div className="saar-folio-body">{sheetText}</div>
+          <FolioProseContent text={sheetText} />
         ) : (
           <div className="saar-book-spread">
             {showUnderLeaf && (
@@ -480,7 +608,7 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
                   opacity: isPrevGesture ? 1 - absP * 0.25 : 0.72 + absP * 0.28,
                 }}
               >
-                <div className="saar-folio-body">{underLeafContent}</div>
+                <FolioProseContent text={underLeafContent} />
                 <div
                   className="saar-underleaf-shade"
                   style={{
@@ -502,7 +630,7 @@ export const FolioReader: React.FC<FolioReaderProps> = ({
                     : 'none',
               }}
             >
-              <div className="saar-folio-body">{topLeafContent}</div>
+              <FolioProseContent text={topLeafContent} />
               {leafShadowOpacity > 0.01 && (
                 <div
                   className="saar-leaf-sheen"

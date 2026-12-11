@@ -17,6 +17,7 @@ import {
   deleteAudioFileFromDisk,
   EMPTY_VAULT_STATE,
   loadVaultState,
+  pruneVaultStateWithTombstones,
   resolveAudioPlaybackUrl,
   saveVaultState
 } from '../common/localStore';
@@ -92,6 +93,8 @@ import {
   yantraRegistry
 } from '../services/yantra';
 import {
+  buildAudioTombstoneKeys,
+  deleteAudioFromWorkspaceArchive,
   loadWorkspaceArchiveFromCloud,
   mergeArchiveStates,
   saveWorkspaceArchiveToCloud,
@@ -417,12 +420,31 @@ export const SaarApp: React.FC = () => {
   async function syncWorkspaceArchive() {
     try {
       const local = await loadVaultState();
-      const cloud = await loadWorkspaceArchiveFromCloud();
+      const cloud = await loadWorkspaceArchiveFromCloud(
+        local.deletedIds || {},
+        local.purgedAudioIds || {}
+      );
       const merged = mergeArchiveStates(cloud, local);
       setVault(merged);
       await saveVaultState(merged);
-      if (merged.audios[0]) setSelectedAudioId((prev) => prev || merged.audios[0].id);
-      if (merged.mannans[0]) setTargetMannanId((prev) => prev || merged.mannans[0].id);
+      setSelectedAudioId((prev) =>
+        prev && merged.audios.some((a) => a.id === prev) ? prev : merged.audios[0]?.id || ''
+      );
+      setTargetMannanId((prev) =>
+        prev && merged.mannans.some((m) => m.id === prev) ? prev : merged.mannans[0]?.id || ''
+      );
+      const cloudHadDrift =
+        !cloud ||
+        (cloud.audios?.length || 0) !== merged.audios.length ||
+        (cloud.shrutis?.length || 0) !== merged.shrutis.length ||
+        (cloud.smarans?.length || 0) !== merged.smarans.length ||
+        (cloud.mannans?.length || 0) !== merged.mannans.length ||
+        (cloud.pdfs?.length || 0) !== merged.pdfs.length ||
+        Object.keys(cloud.deletedIds || {}).length !== Object.keys(merged.deletedIds || {}).length ||
+        Object.keys(cloud.purgedAudioIds || {}).length !== Object.keys(merged.purgedAudioIds || {}).length;
+      if (cloudHadDrift && (cloud || merged.audios.length > 0 || Object.keys(merged.deletedIds || {}).length > 0)) {
+        void saveWorkspaceArchiveToCloud(merged).catch(() => {});
+      }
       if (cloud) {
         setStatusNote(`WORKSPACE ARCHIVE SYNCED (${merged.audios.length} tape(s)).`);
       }
@@ -565,6 +587,27 @@ export const SaarApp: React.FC = () => {
             : 'All 3 Stages'
         }.`
       );
+      void resolveAudioPlaybackUrl(item)
+        .then(async (url) => {
+          if (!url) return;
+          const blob = await (await fetch(url)).blob();
+          const uploaded = await uploadAudioToWorkspaceArchive(item.id, blob, item.title);
+          if (!uploaded?.fileId) return;
+          setVault((prev) => {
+            const updated = pruneVaultStateWithTombstones({
+              ...prev,
+              audios: prev.audios.map((a) =>
+                a.id === item.id
+                  ? { ...a, cloudFileId: uploaded.fileId, cloudFileName: uploaded.fileName }
+                  : a
+              )
+            });
+            saveVaultState(updated).catch(() => {});
+            void saveWorkspaceArchiveToCloud(updated).catch(() => {});
+            return updated;
+          });
+        })
+        .catch(() => {});
     } catch (err) {
       setRecState('idle');
       setStatusNote(`Error: ${err instanceof Error ? err.message : 'Failed to save recording'}`);
@@ -588,22 +631,40 @@ export const SaarApp: React.FC = () => {
   }
 
   async function handlePurgeDistilledAudio() {
+    const beforeMap = new Map(vault.audios.map((a) => [a.id, a]));
     const res = await purgeDistilledTapeAudio(vault);
     if (res.purgedCount === 0) {
       setStatusNote('NO DISTILLED AUDIO TO PURGE — All existing text preserved.');
       return;
     }
+    const nowIso = new Date().toISOString();
+    const nextPurgedAudioIds: Record<string, string> = { ...(vault.purgedAudioIds || {}) };
+    const purgedOriginals: AudioRecordItem[] = [];
+    for (const afterItem of res.nextVault.audios) {
+      const beforeItem = beforeMap.get(afterItem.id);
+      if (beforeItem && beforeItem.sizeBytes > 0 && afterItem.sizeBytes === 0) {
+        purgedOriginals.push(beforeItem);
+        nextPurgedAudioIds[beforeItem.id] = nowIso;
+        if (beforeItem.cloudFileId) {
+          nextPurgedAudioIds[`cloud:${beforeItem.cloudFileId}`] = nowIso;
+        }
+      }
+    }
+    await Promise.all(
+      purgedOriginals.map((orig) => deleteAudioFromWorkspaceArchive(orig).catch(() => false))
+    );
     await persist(
-      res.nextVault,
+      { ...res.nextVault, purgedAudioIds: nextPurgedAudioIds },
       `RECLAIMED ${formatBytesCompact(res.freedBytes)} across ${res.purgedCount} distilled tape(s).`
     );
   }
 
   async function persist(next: SaarVaultState, note?: string) {
     try {
-      setVault(next);
-      await saveVaultState(next);
-      void saveWorkspaceArchiveToCloud(next).catch(() => {});
+      const pruned = pruneVaultStateWithTombstones(next);
+      setVault(pruned);
+      await saveVaultState(pruned);
+      await saveWorkspaceArchiveToCloud(pruned).catch(() => {});
       if (note) setStatusNote(note);
     } catch (err) {
       setStatusNote(`Error: ${err instanceof Error ? err.message : 'Save failed'}`);
@@ -611,8 +672,28 @@ export const SaarApp: React.FC = () => {
   }
 
   async function handleClearVault() {
+    const nowIso = new Date().toISOString();
+    const nextDeletedIds: Record<string, string> = { ...(vault.deletedIds || {}) };
+    for (const a of vault.audios) {
+      for (const k of buildAudioTombstoneKeys(a)) nextDeletedIds[k] = nowIso;
+    }
+    for (const s of vault.shrutis) nextDeletedIds[s.id] = nowIso;
+    for (const sm of vault.smarans) nextDeletedIds[sm.id] = nowIso;
+    for (const mn of vault.mannans) nextDeletedIds[mn.id] = nowIso;
+    for (const p of vault.pdfs) nextDeletedIds[p.id] = nowIso;
+
+    await Promise.all(
+      vault.audios.map((a) => deleteAudioFromWorkspaceArchive(a).catch(() => false))
+    );
     await clearVaultState();
-    setVault({ ...EMPTY_VAULT_STATE });
+    const clearedState: SaarVaultState = {
+      ...EMPTY_VAULT_STATE,
+      deletedIds: nextDeletedIds,
+      purgedAudioIds: {}
+    };
+    setVault(clearedState);
+    await saveVaultState(clearedState);
+    await saveWorkspaceArchiveToCloud(clearedState).catch(() => {});
     setSelectedAudioId('');
     setTargetMannanId('');
     setSelectedShrutiIds([]);
@@ -620,7 +701,7 @@ export const SaarApp: React.FC = () => {
     setSelectedPdfIds([]);
     setShowPlayer(false);
     setPlaybackUrl(null);
-    setStatusNote('VAULT CLEARED.');
+    setStatusNote('VAULT CLEARED & SYNCED.');
   }
 
   function handleDeleteAudio(audio: AudioRecordItem) {
@@ -632,11 +713,30 @@ export const SaarApp: React.FC = () => {
     if (audio.storagePath) {
       await deleteAudioFileFromDisk(audio.storagePath);
     }
+    await deleteAudioFromWorkspaceArchive(audio).catch(() => false);
+    const nowIso = new Date().toISOString();
+    const nextPurgedAudioIds: Record<string, string> = {
+      ...(vault.purgedAudioIds || {}),
+      [audio.id]: nowIso
+    };
+    if (audio.cloudFileId) {
+      nextPurgedAudioIds[`cloud:${audio.cloudFileId}`] = nowIso;
+    }
     const next: SaarVaultState = {
       ...vault,
       audios: vault.audios.map((a) =>
-        a.id === audio.id ? { ...a, sizeBytes: 0, storagePath: '' } : a
-      )
+        a.id === audio.id
+          ? {
+              ...a,
+              sizeBytes: 0,
+              storagePath: '',
+              cloudFileId: undefined,
+              cloudFileName: undefined,
+              dataUrlOrBlobUrl: undefined
+            }
+          : a
+      ),
+      purgedAudioIds: nextPurgedAudioIds
     };
     await persist(next, `PURGED RAW AUDIO FOR "${audio.title}" (transcripts preserved).`);
   }
@@ -646,19 +746,38 @@ export const SaarApp: React.FC = () => {
     if (audio.storagePath) {
       await deleteAudioFileFromDisk(audio.storagePath);
     }
+    await deleteAudioFromWorkspaceArchive(audio).catch(() => false);
+
+    const nowIso = new Date().toISOString();
+    const removedShrutiIds = vault.shrutis.filter((s) => s.audioId === audio.id).map((s) => s.id);
+    const removedSmaranIds = vault.smarans.filter((s) => s.audioId === audio.id).map((s) => s.id);
+
+    const nextDeletedIds: Record<string, string> = { ...(vault.deletedIds || {}) };
+    for (const key of buildAudioTombstoneKeys(audio)) {
+      nextDeletedIds[key] = nowIso;
+    }
+    for (const sid of removedShrutiIds) nextDeletedIds[sid] = nowIso;
+    for (const smid of removedSmaranIds) nextDeletedIds[smid] = nowIso;
+
     const next: SaarVaultState = {
       ...vault,
       audios: vault.audios.filter((a) => a.id !== audio.id),
       shrutis: vault.shrutis.filter((s) => s.audioId !== audio.id),
-      smarans: vault.smarans.filter((s) => s.audioId !== audio.id)
+      smarans: vault.smarans.filter((s) => s.audioId !== audio.id),
+      mannans: vault.mannans.map((m) => ({
+        ...m,
+        sourceAudioIds: Array.isArray(m.sourceAudioIds)
+          ? m.sourceAudioIds.filter((aid) => aid !== audio.id)
+          : []
+      })),
+      deletedIds: nextDeletedIds
     };
     if (selectedAudioId === audio.id) {
       setSelectedAudioId(next.audios[0]?.id || '');
     }
-    setSelectedShrutiIds((prev) =>
-      prev.filter((id) => !vault.shrutis.some((s) => s.id === id && s.audioId === audio.id))
-    );
-    await persist(next, `DELETED "${audio.title}" AND ALL OUTPUTS.`);
+    setSelectedShrutiIds((prev) => prev.filter((id) => !removedShrutiIds.includes(id)));
+    setSelectedSmaranIds((prev) => prev.filter((id) => !removedSmaranIds.includes(id)));
+    await persist(next, `DELETED "${audio.title}" AND ALL OUTPUTS FROM WORKSPACE.`);
   }
 
   async function handleCycleTapePosture(audio: AudioRecordItem) {
@@ -672,24 +791,28 @@ export const SaarApp: React.FC = () => {
   }
 
   async function handleDeletePdf(pdfId: string) {
+    const nowIso = new Date().toISOString();
     const next: SaarVaultState = {
       ...vault,
-      pdfs: vault.pdfs.filter((p) => p.id !== pdfId)
+      pdfs: vault.pdfs.filter((p) => p.id !== pdfId),
+      deletedIds: { ...(vault.deletedIds || {}), [pdfId]: nowIso }
     };
     setSelectedPdfIds((prev) => prev.filter((id) => id !== pdfId));
-    await persist(next, 'DELETED DOCUMENT.');
+    await persist(next, 'DELETED DOCUMENT FROM WORKSPACE.');
   }
 
   async function handleDeleteMannan(mannanId: string) {
     setOpenMenuId(null);
+    const nowIso = new Date().toISOString();
     const next: SaarVaultState = {
       ...vault,
-      mannans: vault.mannans.filter((m) => m.id !== mannanId)
+      mannans: vault.mannans.filter((m) => m.id !== mannanId),
+      deletedIds: { ...(vault.deletedIds || {}), [mannanId]: nowIso }
     };
     if (targetMannanId === mannanId) {
       setTargetMannanId(next.mannans[0]?.id || '');
     }
-    await persist(next, 'DELETED MANNAN SYNTHESIS.');
+    await persist(next, 'DELETED MANNAN SYNTHESIS FROM WORKSPACE.');
   }
 
   async function handleToggleListen(audio: AudioRecordItem) {
@@ -808,12 +931,14 @@ export const SaarApp: React.FC = () => {
 
   async function handleDeleteShruti(shrutiId: string) {
     setOpenMenuId(null);
+    const nowIso = new Date().toISOString();
     const next: SaarVaultState = {
       ...vault,
-      shrutis: vault.shrutis.filter((s) => s.id !== shrutiId)
+      shrutis: vault.shrutis.filter((s) => s.id !== shrutiId),
+      deletedIds: { ...(vault.deletedIds || {}), [shrutiId]: nowIso }
     };
     setSelectedShrutiIds((prev) => prev.filter((id) => id !== shrutiId));
-    await persist(next, 'DELETED SHRUTI RUN.');
+    await persist(next, 'DELETED SHRUTI RUN FROM WORKSPACE.');
   }
 
   async function handleRenameSmaran(smaran: SmaranArtifact) {
@@ -831,12 +956,14 @@ export const SaarApp: React.FC = () => {
 
   async function handleDeleteSmaran(smaranId: string) {
     setOpenMenuId(null);
+    const nowIso = new Date().toISOString();
     const next: SaarVaultState = {
       ...vault,
-      smarans: vault.smarans.filter((s) => s.id !== smaranId)
+      smarans: vault.smarans.filter((s) => s.id !== smaranId),
+      deletedIds: { ...(vault.deletedIds || {}), [smaranId]: nowIso }
     };
     setSelectedSmaranIds((prev) => prev.filter((id) => id !== smaranId));
-    await persist(next, 'DELETED SMARAN.');
+    await persist(next, 'DELETED SMARAN FROM WORKSPACE.');
   }
 
   async function handleRenameMannan(mannan: MannanSynthesis) {
@@ -1018,13 +1145,33 @@ export const SaarApp: React.FC = () => {
       item.id = `aud_${kshanClipId}_${Date.now()}`;
     }
 
-    void uploadAudioToWorkspaceArchive(item.id, file, file.name).catch(() => {});
     setVault((prev) => {
-      const next: SaarVaultState = { ...prev, audios: [item, ...prev.audios] };
+      const next: SaarVaultState = pruneVaultStateWithTombstones({
+        ...prev,
+        audios: [item, ...prev.audios]
+      });
       saveVaultState(next).catch(() => {});
       void saveWorkspaceArchiveToCloud(next).catch(() => {});
       return next;
     });
+    void uploadAudioToWorkspaceArchive(item.id, file, file.name)
+      .then((uploaded) => {
+        if (!uploaded?.fileId) return;
+        setVault((prev) => {
+          const updated: SaarVaultState = pruneVaultStateWithTombstones({
+            ...prev,
+            audios: prev.audios.map((a) =>
+              a.id === item.id
+                ? { ...a, cloudFileId: uploaded.fileId, cloudFileName: uploaded.fileName }
+                : a
+            )
+          });
+          saveVaultState(updated).catch(() => {});
+          void saveWorkspaceArchiveToCloud(updated).catch(() => {});
+          return updated;
+        });
+      })
+      .catch(() => {});
     setSelectedAudioId(item.id);
     setActiveTab('vault');
     setStatusNote(`IMPORTED "${item.title}" [${detectLabel}] — Voice verified.`);
