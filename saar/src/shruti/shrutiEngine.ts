@@ -23,6 +23,7 @@ export interface RunShrutiOptions {
   languageHint?: string;
   whisperModel?: WhisperModelSize;
   enableDiarization?: boolean;
+  signal?: AbortSignal;
   onProgress?: (msg: string) => void;
 }
 
@@ -30,9 +31,38 @@ export type DiarizedShrutiArtifact = ShrutiArtifact & {
   speakerMap?: Record<string, string>;
 };
 
+interface ShrutiRunOutput {
+  transcript: string;
+  label: string;
+  requestedModelId: string;
+  resolvedModel?: string;
+  isOpenRouter: boolean;
+  modelDisplayLabel: string;
+}
+
 const STT_CONCURRENCY = 3;
 const STT_CHUNK_SEC = 25;
 const STT_OVERLAP_SEC = 1.5;
+
+function detectOpenRouter(family: string, baseUrl: string, modelId: string): boolean {
+  const f = (family || '').toLowerCase();
+  const u = (baseUrl || '').toLowerCase();
+  const m = (modelId || '').toLowerCase();
+  return f.includes('openrouter') || u.includes('openrouter.ai') || m.startsWith('openrouter/');
+}
+
+function formatShrutiModelLabel(
+  requestedModelId: string,
+  resolvedModel: string | undefined,
+  isOpenRouter: boolean
+): string {
+  const effective = (resolvedModel || requestedModelId || '').trim();
+  if (!effective) return '';
+  if (isOpenRouter) {
+    return effective.endsWith('(OR)') ? effective : `${effective} (OR)`;
+  }
+  return effective;
+}
 
 async function fetchAudioBlob(audio: AudioRecordItem): Promise<Blob> {
   const url = await resolveAudioPlaybackUrl(audio);
@@ -54,6 +84,7 @@ function mapLanguageCode(hint?: string): string {
 interface MultipartChunkResult {
   text: string;
   segments?: SpeakerSegment[];
+  resolvedModel?: string;
 }
 
 async function callMultipartSttChunk(
@@ -65,18 +96,27 @@ async function callMultipartSttChunk(
   apiKey: string,
   languageCode: string,
   diarize: boolean,
+  signal?: AbortSignal,
   attempt = 1
 ): Promise<MultipartChunkResult> {
+  const isSarvamDictate = modelId.toLowerCase().startsWith('dictate') && endpoint.includes('/v2/dictate');
   const form = new FormData();
   form.append('file', wavBlob, 'chunk.wav');
-  form.append('model', modelId);
-  form.append('language_code', languageCode);
-  if (diarize) {
+  if (!isSarvamDictate) {
+    form.append('model', modelId);
+  }
+  if (languageCode && languageCode !== 'unknown') {
+    form.append('language_code', languageCode);
+  } else if (!endpoint.includes('/audio/transcriptions')) {
+    form.append('language_code', 'unknown');
+  }
+  if (diarize && !isSarvamDictate) {
     form.append('with_diarization', 'true');
   }
 
   const res = await fetch(endpoint, {
     method: 'POST',
+    signal,
     headers: {
       [authHeader]: authPrefix ? `${authPrefix} ${apiKey}` : apiKey
     },
@@ -94,6 +134,7 @@ async function callMultipartSttChunk(
       apiKey,
       languageCode,
       diarize,
+      signal,
       attempt + 1
     );
   }
@@ -110,6 +151,7 @@ async function callMultipartSttChunk(
         apiKey,
         languageCode,
         false,
+        signal,
         attempt
       );
     }
@@ -117,12 +159,16 @@ async function callMultipartSttChunk(
   }
 
   const data = (await res.json()) as {
+    model?: string;
     transcript?: string;
     text?: string;
     diarized_transcript?: {
       entries?: Array<{ speaker_id?: string; transcript?: string }>;
     };
   };
+
+  const resolvedModel =
+    typeof data.model === 'string' && data.model.trim() ? data.model.trim() : undefined;
 
   const entries = data.diarized_transcript?.entries;
   if (diarize && Array.isArray(entries) && entries.length > 0) {
@@ -135,16 +181,18 @@ async function callMultipartSttChunk(
     if (segments.length > 0) {
       return {
         text: formatSpeakerTurns(segments),
-        segments
+        segments,
+        resolvedModel
       };
     }
   }
 
-  return { text: (data.transcript || data.text || '').trim() };
+  return { text: (data.transcript || data.text || '').trim(), resolvedModel };
 }
 
 async function runMultipartSttParallel(
   audioBlob: Blob,
+  family: string,
   baseUrl: string,
   modelId: string,
   authHeader: string,
@@ -152,14 +200,24 @@ async function runMultipartSttParallel(
   apiKey: string,
   languageHint: string | undefined,
   diarize: boolean,
+  signal?: AbortSignal,
   onProgress?: (msg: string) => void
-): Promise<{ transcript: string; label: string }> {
+): Promise<ShrutiRunOutput> {
   const cleanBase = baseUrl.replace(/\/+$/, '');
-  const endpoint = cleanBase.endsWith('/speech-to-text') || cleanBase.endsWith('/audio/transcriptions')
-    ? cleanBase
-    : cleanBase.includes('sarvam.ai')
-    ? `${cleanBase.replace(/\/v1$/, '')}/speech-to-text`
-    : `${cleanBase}/audio/transcriptions`;
+  const isSarvam = cleanBase.includes('sarvam.ai');
+  const isDictate = isSarvam && modelId.toLowerCase().startsWith('dictate');
+  const isOpenRouter = detectOpenRouter(family, cleanBase, modelId);
+
+  const endpoint =
+    cleanBase.endsWith('/speech-to-text') ||
+    cleanBase.endsWith('/v2/dictate') ||
+    cleanBase.endsWith('/audio/transcriptions')
+      ? cleanBase
+      : isDictate
+      ? `${cleanBase.replace(/\/v1$/, '')}/v2/dictate`
+      : isSarvam
+      ? `${cleanBase.replace(/\/v1$/, '')}/speech-to-text`
+      : `${cleanBase}/audio/transcriptions`;
 
   const plan = await splitAudioBlobForSarvam(
     audioBlob,
@@ -182,11 +240,18 @@ async function runMultipartSttParallel(
       plan.chunks[0].wavBlob,
       apiKey,
       langCode,
-      diarize
+      diarize,
+      signal
     );
+    const resolvedModel = single.resolvedModel || modelId;
+    const modelDisplayLabel = formatShrutiModelLabel(modelId, resolvedModel, isOpenRouter);
     return {
       transcript: single.text,
-      label: `${modelId}${diarize ? ' · Samwad' : ''}`
+      label: `${modelDisplayLabel}${diarize ? ' · Samwad' : ''}`,
+      requestedModelId: modelId,
+      resolvedModel,
+      isOpenRouter,
+      modelDisplayLabel
     };
   }
 
@@ -198,6 +263,9 @@ async function runMultipartSttParallel(
 
   async function worker() {
     while (true) {
+      if (signal?.aborted) {
+        throw new DOMException('Operation aborted by user.', 'AbortError');
+      }
       const idx = nextIdx++;
       if (idx >= total) break;
       const chunk = plan.chunks[idx];
@@ -209,7 +277,8 @@ async function runMultipartSttParallel(
         chunk.wavBlob,
         apiKey,
         langCode,
-        diarize
+        diarize,
+        signal
       );
       completed++;
       onProgress?.(`${modelId}: ${completed}/${total} chunks complete...`);
@@ -221,7 +290,11 @@ async function runMultipartSttParallel(
 
   const allSegments: SpeakerSegment[] = [];
   let hasDiarized = false;
+  let capturedResolvedModel: string | undefined;
   for (const r of results) {
+    if (!capturedResolvedModel && r.resolvedModel) {
+      capturedResolvedModel = r.resolvedModel;
+    }
     if (r.segments && r.segments.length > 0) {
       hasDiarized = true;
       allSegments.push(...r.segments);
@@ -232,9 +305,16 @@ async function runMultipartSttParallel(
     ? formatSpeakerTurns(allSegments)
     : stitchTranscriptChunks(results.map((r) => r.text));
 
+  const resolvedModel = capturedResolvedModel || modelId;
+  const modelDisplayLabel = formatShrutiModelLabel(modelId, resolvedModel, isOpenRouter);
+
   return {
     transcript,
-    label: `${modelId} · ${total}x Parallel${diarize ? ' · Samwad' : ''}`
+    label: `${modelDisplayLabel} · ${total}x Parallel${diarize ? ' · Samwad' : ''}`,
+    requestedModelId: modelId,
+    resolvedModel,
+    isOpenRouter,
+    modelDisplayLabel
   };
 }
 
@@ -256,8 +336,9 @@ async function runGoogleAudio(
   apiKey: string,
   languageHint: string | undefined,
   diarize: boolean,
+  signal?: AbortSignal,
   onProgress?: (msg: string) => void
-): Promise<{ transcript: string; label: string }> {
+): Promise<ShrutiRunOutput> {
   onProgress?.(`${modelId}: Transcribing audio${diarize ? ' with Samwad speaker turns' : ''}...`);
   const plan = await prepareAudioChunks(audioBlob, onProgress);
   const uploadBlob = plan.isShortClip ? plan.chunks[0].wavBlob : audioBlob;
@@ -280,6 +361,7 @@ async function runGoogleAudio(
 
   const res = await fetch(endpoint, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [
@@ -302,6 +384,7 @@ async function runGoogleAudio(
   }
 
   const json = (await res.json()) as {
+    modelVersion?: string;
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };
   const transcript = (json.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
@@ -309,9 +392,18 @@ async function runGoogleAudio(
     throw new Error(`${modelId} returned an empty transcript.`);
   }
 
+  const resolvedModel =
+    typeof json.modelVersion === 'string' && json.modelVersion.trim()
+      ? json.modelVersion.trim()
+      : modelId;
+
   return {
     transcript,
-    label: `${modelId}${diarize ? ' · Samwad' : ''}`
+    label: `${modelId}${diarize ? ' · Samwad' : ''}`,
+    requestedModelId: modelId,
+    resolvedModel,
+    isOpenRouter: false,
+    modelDisplayLabel: resolvedModel
   };
 }
 
@@ -323,7 +415,7 @@ async function runOfflineWhisper(
   modelSize: WhisperModelSize,
   languageHint: string | undefined,
   onProgress?: (msg: string) => void
-): Promise<{ transcript: string; label: string }> {
+): Promise<ShrutiRunOutput> {
   const modelId = modelSize === 'small' ? 'Xenova/whisper-small' : 'Xenova/whisper-base';
 
   const dynamicImport = new Function('m', 'return import(m)') as (
@@ -394,9 +486,14 @@ async function runOfflineWhisper(
     throw new Error('Offline Whisper produced an empty transcript.');
   }
 
+  const label = `Whisper ${modelSize === 'small' ? 'Small (Offline)' : 'Base (Offline)'}`;
   return {
     transcript,
-    label: `Whisper ${modelSize === 'small' ? 'Small (Offline)' : 'Base (Offline)'}`
+    label,
+    requestedModelId: modelId,
+    resolvedModel: modelId,
+    isOpenRouter: false,
+    modelDisplayLabel: label
   };
 }
 
@@ -411,11 +508,12 @@ export async function runShruti(
     languageHint,
     whisperModel = 'base',
     enableDiarization = audio.posture === 'samwad',
+    signal,
     onProgress
   } = options;
 
   const audioBlob = await fetchAudioBlob(audio);
-  let result: { transcript: string; label: string };
+  let result: ShrutiRunOutput;
 
   if (tier === 1 || family === 'local_llama') {
     result = await runOfflineWhisper(audioBlob, whisperModel, languageHint, onProgress);
@@ -444,11 +542,13 @@ export async function runShruti(
         apiKey,
         languageHint,
         enableDiarization,
+        signal,
         onProgress
       );
     } else {
       result = await runMultipartSttParallel(
         audioBlob,
+        family,
         baseUrl,
         modelId,
         authHeader,
@@ -456,6 +556,7 @@ export async function runShruti(
         apiKey,
         languageHint,
         enableDiarization,
+        signal,
         onProgress
       );
     }
@@ -466,6 +567,10 @@ export async function runShruti(
     audioId: audio.id,
     tier,
     engineUsed: result.label,
+    requestedModelId: result.requestedModelId,
+    resolvedModel: result.resolvedModel,
+    isOpenRouter: result.isOpenRouter,
+    modelDisplayLabel: result.modelDisplayLabel,
     languageHint: languageHint || 'auto',
     transcript: result.transcript,
     createdAtIso: new Date().toISOString(),
