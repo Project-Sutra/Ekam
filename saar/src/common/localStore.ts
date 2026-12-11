@@ -19,13 +19,133 @@ export const EMPTY_VAULT_STATE: SaarVaultState = {
   pdfs: [],
   shrutis: [],
   smarans: [],
-  mannans: []
+  mannans: [],
+  deletedIds: {},
+  purgedAudioIds: {}
 };
 
-function sanitizeForPreferences(state: SaarVaultState): SaarVaultState {
+/**
+ * Excludes Yantra system/manifest/vault files so they never appear as playable tapes
+ * in the Tape Archive (e.g. saar-workspace-archive.json, .yantra-vault, .yantra-invite).
+ */
+export function isExcludedSystemTapeFile(name?: string, mimeType?: string): boolean {
+  const lower = (name || '').trim().toLowerCase();
+  const mime = (mimeType || '').trim().toLowerCase();
+  if (mime === 'application/json' || mime.endsWith('+json')) return true;
+  if (!lower) return false;
+  return (
+    lower.endsWith('.yantra-vault') ||
+    lower.endsWith('.yantra-invite') ||
+    lower.includes('.yantra-vault.') ||
+    lower.includes('.yantra-invite.') ||
+    lower === 'saar-workspace-archive' ||
+    lower === 'saar-workspace-archive.json' ||
+    lower.startsWith('saar-workspace-archive') ||
+    lower === 'workspaces.json' ||
+    lower.endsWith('.saar-vault.json') ||
+    lower.endsWith('.json')
+  );
+}
+
+function normalizeTimestampMap(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (k && typeof v === 'string' && v.trim()) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function isAudioDeletedByTombstone(
+  audio: AudioRecordItem,
+  deletedIds: Record<string, string>
+): boolean {
+  if (!audio?.id) return true;
+  if (deletedIds[audio.id]) return true;
+  if (audio.cloudFileId && (deletedIds[`cloud:${audio.cloudFileId}`] || deletedIds[`gdrive_${audio.cloudFileId}`])) {
+    return true;
+  }
+  if (audio.id.startsWith('gdrive_') && deletedIds[`cloud:${audio.id.slice(7)}`]) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Applies tombstones, removes ghost system files (such as saar-workspace-archive.json),
+ * cascades tape deletions to orphaned Shruti/Smaran artifacts, and enforces purged-audio state.
+ */
+export function pruneVaultStateWithTombstones(state: SaarVaultState): SaarVaultState {
+  const deletedIds = normalizeTimestampMap(state.deletedIds);
+  const purgedAudioIds = normalizeTimestampMap(state.purgedAudioIds);
+
+  const audios = (Array.isArray(state.audios) ? state.audios : [])
+    .filter((a) => a && !isExcludedSystemTapeFile(a.title, a.mimeType))
+    .filter((a) => !isAudioDeletedByTombstone(a, deletedIds))
+    .map((a) => {
+      const isPurged =
+        Boolean(purgedAudioIds[a.id]) ||
+        Boolean(a.cloudFileId && purgedAudioIds[`cloud:${a.cloudFileId}`]);
+      if (!isPurged) return a;
+      return {
+        ...a,
+        sizeBytes: 0,
+        storagePath: '',
+        cloudFileId: undefined,
+        cloudFileName: undefined,
+        dataUrlOrBlobUrl: undefined
+      };
+    });
+
+  const shrutis = (Array.isArray(state.shrutis) ? state.shrutis : []).filter(
+    (s) => s && !deletedIds[s.id] && (!s.audioId || !deletedIds[s.audioId])
+  );
+
+  const smarans = (Array.isArray(state.smarans) ? state.smarans : []).filter(
+    (s) =>
+      s &&
+      !deletedIds[s.id] &&
+      (!s.audioId || !deletedIds[s.audioId]) &&
+      (!s.shrutiId || !deletedIds[s.shrutiId])
+  );
+
+  const pdfs = (Array.isArray(state.pdfs) ? state.pdfs : []).filter(
+    (p) => p && !deletedIds[p.id]
+  );
+
+  const mannans = (Array.isArray(state.mannans) ? state.mannans : [])
+    .filter((m) => m && !deletedIds[m.id])
+    .map((m) => ({
+      ...m,
+      sourceAudioIds: Array.isArray(m.sourceAudioIds)
+        ? m.sourceAudioIds.filter((aid) => !deletedIds[aid])
+        : [],
+      sourceSmaranIds: Array.isArray(m.sourceSmaranIds)
+        ? m.sourceSmaranIds.filter((sid) => !deletedIds[sid])
+        : [],
+      sourcePdfIds: Array.isArray(m.sourcePdfIds)
+        ? m.sourcePdfIds.filter((pid) => !deletedIds[pid])
+        : []
+    }));
+
   return {
-    ...state,
-    audios: state.audios.map((a) => ({
+    audios,
+    pdfs,
+    shrutis,
+    smarans,
+    mannans,
+    deletedIds,
+    purgedAudioIds
+  };
+}
+
+function sanitizeForPreferences(state: SaarVaultState): SaarVaultState {
+  const pruned = pruneVaultStateWithTombstones(state);
+  return {
+    ...pruned,
+    audios: pruned.audios.map((a) => ({
       ...a,
       dataUrlOrBlobUrl: a.sourceKind === 'sim' ? a.dataUrlOrBlobUrl : undefined
     }))
@@ -57,17 +177,19 @@ export async function loadVaultState(): Promise<SaarVaultState> {
   try {
     await Preferences.remove({ key: LEGACY_VAULT_KEY }).catch(() => {});
     const { value } = await Preferences.get({ key: VAULT_KEY });
-    if (!value) return { ...EMPTY_VAULT_STATE };
+    if (!value) return { ...EMPTY_VAULT_STATE, deletedIds: {}, purgedAudioIds: {} };
     const parsed = JSON.parse(value) as Partial<SaarVaultState>;
-    return {
+    return pruneVaultStateWithTombstones({
       audios: Array.isArray(parsed.audios) ? parsed.audios : [],
       pdfs: Array.isArray(parsed.pdfs) ? parsed.pdfs : [],
       shrutis: Array.isArray(parsed.shrutis) ? parsed.shrutis : [],
       smarans: Array.isArray(parsed.smarans) ? parsed.smarans : [],
-      mannans: Array.isArray(parsed.mannans) ? parsed.mannans : []
-    };
+      mannans: Array.isArray(parsed.mannans) ? parsed.mannans : [],
+      deletedIds: normalizeTimestampMap(parsed.deletedIds),
+      purgedAudioIds: normalizeTimestampMap(parsed.purgedAudioIds)
+    });
   } catch {
-    return { ...EMPTY_VAULT_STATE };
+    return { ...EMPTY_VAULT_STATE, deletedIds: {}, purgedAudioIds: {} };
   }
 }
 
